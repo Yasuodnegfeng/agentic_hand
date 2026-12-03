@@ -155,7 +155,7 @@ def _select_rollout_keyframes(trial_dir: Path, max_images: int = 3) -> tuple[lis
 
 
 _HELD_OUT_DIR_RE = re.compile(
-    r"(8gpu-official|official-(?:spat|vis|full|none)|(?:^|[-_])(?:spat|vis|full)(?:[-_]|$)|(?:^|[-_])ep0*[1-9]\d*(?:[-_]|$))",
+    r"(8gpu-official|official-(?:spat|vis|full|none)|(?:^|[-_])ep0*[1-9]\d*(?:[-_]|$))",
     flags=re.IGNORECASE,
 )
 
@@ -165,9 +165,10 @@ def validate_dev_only_rollouts(
     *,
     allow_non_dev: bool = False,
 ) -> dict[str, Any]:
-    """Hard anti-leakage guardrail ensuring skill evolution ONLY consumes `seed 0` (`dev` / `ep0` / `none`) rollouts.
+    """Hard anti-leakage guardrail ensuring skill evolution ONLY consumes `dev` rollouts.
 
-    Rejects held-out `test` split rollouts, non-`none` generalization profiles (`spat`/`vis`/`full`),
+    Permits `dev` rollouts (`eval_split='dev'` / `dev-ep0-*` / `pop-ep0-*`, including `full+seen`)
+    and strictly rejects held-out `test` split rollouts, `unseen` split snapshots,
     `8gpu-official-*` evaluation batches, and any `ep1+` episodes unless `allow_non_dev=True`.
     """
     violations: list[str] = []
@@ -177,6 +178,9 @@ def validate_dev_only_rollouts(
         ancestors = [td_res.name, td_res.parent.name, td_res.parent.parent.name, td_res.parent.parent.parent.name]
         batch_label = td_res.parent.parent.name if td_res.parent.name.startswith("gpu") else td_res.parent.name
         source_batches.add(batch_label)
+        has_dev_prefix = any(
+            a.lower().startswith(("dev-ep0", "pop-ep0")) for a in ancestors
+        )
 
         eval_split = ""
         for cand_dir in (td_res, td_res.parent, td_res.parent.parent):
@@ -192,12 +196,19 @@ def validate_dev_only_rollouts(
                         eval_split = es
                     if es == "test":
                         violations.append(f"{td_res}: config_snapshot.json marks eval_split='test' (held-out test rollout)")
+                    gen_split = str(
+                        snap.get("generalization_split")
+                        or (snap.get("config") or {}).get("_generalization_split")
+                        or ""
+                    ).strip().lower()
+                    if gen_split == "unseen":
+                        violations.append(f"{td_res}: config_snapshot.json marks generalization_split='unseen' (held-out test split)")
                     prof = str(
                         snap.get("generalization_profile")
                         or (snap.get("config") or {}).get("_generalization_profile")
                         or ""
                     ).strip().lower()
-                    if prof in ("spat", "vis", "full", "cov_only", "inv_only", "inv_cov"):
+                    if prof in ("spat", "vis", "full", "cov_only", "inv_only", "inv_cov") and eval_split != "dev" and not has_dev_prefix:
                         violations.append(f"{td_res}: non-dev generalization_profile={prof!r} in config_snapshot.json")
                 break
 
@@ -207,9 +218,6 @@ def validate_dev_only_rollouts(
                 break
 
         if "outputs" in td_res.parts:
-            has_dev_prefix = any(
-                a.lower().startswith(("dev-ep0", "pop-ep0")) for a in ancestors
-            )
             if eval_split != "dev" and not has_dev_prefix:
                 violations.append(
                     f"{td_res}: rollout under `outputs/` lacks `eval_split='dev'` or `dev-ep0`/`pop-ep0` batch prefix"
@@ -1252,13 +1260,13 @@ def evolve_role_skills_from_group(
     t0 = time.monotonic()
     parent_bundle = load_role_skill_bundle(parent_bundle_dir)
     out_dir = Path(output_bundle_dir).expanduser().resolve()
-    out_dir.mkdir(parents=True, exist_ok=True)
     hist_start = len(getattr(vlm, "history", []))
 
     trial_dirs = discover_trial_dirs(rollout_dirs)
     if not trial_dirs:
         raise FileNotFoundError(f"No `trial_XXX/trace.json` rollouts found under: {rollout_dirs}")
     dev_audit = validate_dev_only_rollouts(trial_dirs, allow_non_dev=allow_non_dev)
+    out_dir.mkdir(parents=True, exist_ok=True)
 
     parent_manifest = dict(parent_bundle.manifest)
     prev_ver = str(parent_manifest.get("version") or "v0")
