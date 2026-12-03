@@ -1,0 +1,106 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 990" width="1160" height="990">
+  <defs>
+    <style>
+      .sans { font-family: "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif; fill: #111111; }
+      .harness-frame { fill: none; stroke: #444444; stroke-width: 2.2; stroke-dasharray: 10, 7; }
+      .box { fill: #FFFFFF; stroke: #111111; stroke-width: 3.2; }
+      .box-dashed { fill: #FFFFFF; stroke: #111111; stroke-width: 2.6; stroke-dasharray: 8, 6; }
+      .line { fill: none; stroke: #111111; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+      .line-dashed { fill: none; stroke: #111111; stroke-width: 2.4; stroke-dasharray: 7, 6; stroke-linecap: round; stroke-linejoin: round; }
+      .harness-title { font-size: 19px; font-weight: 700; fill: #222222; }
+      .h1 { font-size: 34px; font-weight: 700; }
+      .h2 { font-size: 26px; font-weight: 700; }
+      .h3 { font-size: 23px; font-weight: 700; }
+      .sub { font-size: 19px; font-weight: 500; }
+      .small { font-size: 16.5px; font-weight: 500; }
+      .note { font-size: 22px; font-weight: 600; }
+      .lbl { font-size: 16px; font-weight: 600; }
+    </style>
+    <marker id="arr" viewBox="0 0 14 14" refX="11.5" refY="7" markerWidth="10" markerHeight="10" orient="auto">
+      <path d="M 1 1.5 L 12.5 7 L 1 12.5 z" fill="#111111"/>
+    </marker>
+    <marker id="arr-rev" viewBox="0 0 14 14" refX="2.5" refY="7" markerWidth="10" markerHeight="10" orient="auto">
+      <path d="M 13 1.5 L 1.5 7 L 13 12.5 z" fill="#111111"/>
+    </marker>
+  </defs>
+
+  <!-- Pure White Background -->
+  <rect x="0" y="0" width="1160" height="990" fill="#FFFFFF"/>
+
+  <!-- OUTER FRAME: AGENTIC HARNESS -->
+  <rect x="175" y="28" width="940" height="708" rx="10" class="harness-frame"/>
+  <rect x="198" y="12" width="276" height="32" fill="#FFFFFF"/>
+  <text x="208" y="34" class="sans harness-title">Agentic Harness（运行框架）</text>
+
+  <!-- 1. PLANNER -->
+  <rect x="260" y="70" width="450" height="114" class="box"/>
+  <text x="485" y="118" text-anchor="middle" class="sans h1">Planner</text>
+  <text x="485" y="160" text-anchor="middle" class="sans sub">（任务解析、技能与双手调度）</text>
+
+  <!-- SKILL LIBRARY (Side Input inside Harness) -->
+  <rect x="830" y="78" width="250" height="98" class="box-dashed"/>
+  <text x="955" y="120" text-anchor="middle" class="sans h3">Skill 技能库</text>
+  <text x="955" y="154" text-anchor="middle" class="sans small">任务 / 抓取 / 原语经验</text>
+
+  <!-- Arrow: Skill -> Planner -->
+  <line x1="830" y1="127" x2="718" y2="127" class="line" marker-end="url(#arr)"/>
+  <text x="773" y="114" text-anchor="middle" class="sans lbl">经验注入</text>
+
+  <!-- Branching Arrows: Planner -> Hand Agents -->
+  <path d="M 485 184 L 485 232" class="line"/>
+  <path d="M 330 232 L 640 232" class="line"/>
+  <path d="M 330 232 L 330 276" class="line" marker-end="url(#arr)"/>
+  <path d="M 640 232 L 640 276" class="line" marker-end="url(#arr)"/>
+
+  <!-- 2. THUMB AGENT & FOUR-FINGER AGENT -->
+  <rect x="210" y="282" width="240" height="96" class="box"/>
+  <text x="330" y="324" text-anchor="middle" class="sans h3">拇指 Agent</text>
+  <text x="330" y="356" text-anchor="middle" class="sans small">对掌 · 力度 · 姿态</text>
+
+  <!-- Bidirectional Negotiation Arrow -->
+  <line x1="459" y1="330" x2="511" y2="330" class="line" marker-start="url(#arr-rev)" marker-end="url(#arr)"/>
+
+  <rect x="520" y="282" width="240" height="96" class="box"/>
+  <text x="640" y="324" text-anchor="middle" class="sans h3">四指 Agent</text>
+  <text x="640" y="356" text-anchor="middle" class="sans small">包络分工 · 预紧</text>
+
+  <!-- Negotiation Annotation -->
+  <text x="485" y="424" text-anchor="middle" class="sans note">主要进行通信协商、参数与角色调整</text>
+
+  <!-- Arrow: Agents -> Verify -->
+  <line x1="485" y1="440" x2="485" y2="484" class="line" marker-end="url(#arr)"/>
+
+  <!-- 3. VERIFY -->
+  <rect x="315" y="490" width="340" height="82" class="box"/>
+  <text x="485" y="526" text-anchor="middle" class="sans h2">Verify</text>
+  <text x="485" y="556" text-anchor="middle" class="sans small">（安全与状态合法校验）</text>
+
+  <!-- Verify Reject Loop (Right Dashed Return -> Planner) -->
+  <path d="M 655 531 L 860 531 L 860 212 L 683 212 L 683 192" class="line-dashed" marker-end="url(#arr)"/>
+  <rect x="793" y="354" width="134" height="32" fill="#FFFFFF"/>
+  <text x="860" y="376" text-anchor="middle" class="sans lbl">未通过重规划</text>
+
+  <!-- Arrow: Verify -> L1 Primitives -->
+  <line x1="485" y1="572" x2="485" y2="614" class="line" marker-end="url(#arr)"/>
+
+  <!-- 4. L1 PRIMITIVES -->
+  <rect x="290" y="620" width="390" height="88" class="box"/>
+  <text x="485" y="658" text-anchor="middle" class="sans h2">底层原语</text>
+  <text x="485" y="690" text-anchor="middle" class="sans small">（IK 运动学解算 + 触觉力控）</text>
+
+  <!-- Arrow: L1 Primitives -> Execute Action (exiting Harness) -->
+  <line x1="485" y1="708" x2="485" y2="782" class="line" marker-end="url(#arr)"/>
+  <text x="538" y="766" text-anchor="middle" class="sans lbl">关节指令</text>
+
+  <!-- 5. EXECUTE ACTION (Outside Harness = Robot / Sim Environment) -->
+  <rect x="315" y="788" width="340" height="82" class="box"/>
+  <text x="485" y="824" text-anchor="middle" class="sans h2">执行动作</text>
+  <text x="485" y="854" text-anchor="middle" class="sans small">（双臂灵巧手物理交互）</text>
+
+  <!-- Outer Closed-Loop Feedback Arrow (Left Rounded Path -> Planner) -->
+  <path d="M 485 870 L 485 912 Q 485 942 455 942 L 122 942 Q 92 942 92 912 L 92 157 Q 92 127 122 127 L 252 127" class="line" marker-end="url(#arr)"/>
+  <rect x="24" y="486" width="136" height="58" fill="#FFFFFF"/>
+  <text x="92" y="510" text-anchor="middle" class="sans lbl">视觉 · 位姿</text>
+  <text x="92" y="534" text-anchor="middle" class="sans lbl">触觉反馈</text>
+</svg>

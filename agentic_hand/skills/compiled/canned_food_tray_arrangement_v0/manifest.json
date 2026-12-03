@@ -1,0 +1,67 @@
+{
+  "bundle_name": "canned_food_tray_arrangement_v0",
+  "task_name": "canned_food_tray_arrangement",
+  "version": "v0",
+  "created_at": "2026-11-30T12:59:08Z",
+  "wall_time_s": 433.4,
+  "model": "gpt-6.1-sol",
+  "source_video": "/mnt/hwdata/zly/agentic_hand/assets/demos/26_canned_food_official_upright.mp4",
+  "embodiment_detected": "dexterous_robot_hand",
+  "video_duration_s": 35.8,
+  "num_keyframes": 16,
+  "num_storyboards": 4,
+  "frame_timestamps_s": [
+    0.72,
+    3.01,
+    5.3,
+    7.59,
+    9.88,
+    12.17,
+    14.46,
+    16.75,
+    19.05,
+    21.34,
+    23.63,
+    25.92,
+    28.21,
+    30.5,
+    32.79,
+    35.08
+  ],
+  "storyboard_files": [
+    "storyboard_01.png",
+    "storyboard_02.png",
+    "storyboard_03.png",
+    "storyboard_04.png"
+  ],
+  "num_phases": 4,
+  "num_rubric_checks": 13,
+  "num_occluded_hypotheses": 8,
+  "occluded_hypotheses_by_role": {
+    "thumb": 4,
+    "four_fingers": 4
+  },
+  "force_closure_compatible": false,
+  "token_usage": {
+    "calls": 4,
+    "input_tokens": 186541,
+    "cached_tokens": 150016,
+    "output_tokens": 11590,
+    "reasoning_tokens": 331,
+    "total_tokens": 198131,
+    "fixed_deduction_tokens": 22417,
+    "estimated_cost_usd": 0.302667,
+    "pricing_usd_per_1m": {
+      "input": 2.5,
+      "cached_input": 0.25,
+      "output": 15.0
+    }
+  },
+  "files": {
+    "planner_skill": "planner_skill.md",
+    "thumb_skill": "thumb_skill.md",
+    "four_finger_skill": "four_finger_skill.md",
+    "physical_rubric": "physical_rubric.json",
+    "consistency_report": "consistency_report.json"
+  }
+}

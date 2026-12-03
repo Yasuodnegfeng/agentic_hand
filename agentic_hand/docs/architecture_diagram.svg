@@ -1,0 +1,371 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" width="1600" height="900" font-family="'Inter', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, -apple-system, sans-serif">
+  <defs>
+    <!-- Subtle card shadow -->
+    <filter id="shadow" x="-3%" y="-3%" width="106%" height="110%">
+      <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#0f172a" flood-opacity="0.06"/>
+    </filter>
+    <!-- Arrowheads -->
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#2563eb"/>
+    </marker>
+    <marker id="arr-slate" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#475569"/>
+    </marker>
+    <marker id="arr-violet" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#7c3aed"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#d97706"/>
+    </marker>
+    <marker id="arr-emerald" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#059669"/>
+    </marker>
+    <marker id="arr-rose" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#e11d48"/>
+    </marker>
+    <!-- Header gradient -->
+    <linearGradient id="hdr-grad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#0f172a"/>
+      <stop offset="100%" stop-color="#1e3a8a"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Crisp White Slide Background -->
+  <rect width="1600" height="900" fill="#ffffff"/>
+  <!-- Faint engineering dot grid -->
+  <pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse">
+    <circle cx="2" cy="2" r="0.8" fill="#e2e8f0"/>
+  </pattern>
+  <rect width="1600" height="900" fill="url(#dots)" opacity="0.55"/>
+
+  <!-- ======================== HEADER BAR ======================== -->
+  <rect x="24" y="14" width="1552" height="64" rx="12" fill="url(#hdr-grad)" filter="url(#shadow)"/>
+  <text x="48" y="44" fill="#ffffff" font-size="22" font-weight="700" letter-spacing="0.2">AgenticHand：免训练分层三 Agent 灵巧手双臂协同操控框架</text>
+  <text x="48" y="65" fill="#cbd5e1" font-size="12.5" font-weight="400">Training-Free Hierarchical 3-Agent Dexterous Manipulation  ·  Dual UR5 + 20-DOF ShadowHand  ·  Official Bench2Dex Native Drives</text>
+
+  <!-- Header Badges -->
+  <rect x="1156" y="30" width="118" height="32" rx="16" fill="#1d4ed8" stroke="#60a5fa" stroke-width="1"/>
+  <text x="1215" y="50" text-anchor="middle" fill="#ffffff" font-size="12" font-weight="600">Zero RL / 零训练</text>
+  <rect x="1284" y="30" width="132" height="32" rx="16" fill="#047857" stroke="#34d399" stroke-width="1"/>
+  <text x="1350" y="50" text-anchor="middle" fill="#ffffff" font-size="12" font-weight="600">3-Layer Skill Tree</text>
+  <rect x="1426" y="30" width="132" height="32" rx="16" fill="#6d28d9" stroke="#a78bfa" stroke-width="1"/>
+  <text x="1492" y="50" text-anchor="middle" fill="#ffffff" font-size="12" font-weight="600">视触融合闭环控制</text>
+
+  <!-- ======================== COL 1: PERCEPTION ======================== -->
+  <g id="mod-perception" filter="url(#shadow)">
+    <rect x="24" y="92" width="320" height="632" rx="12" fill="#f0f9ff" stroke="#0284c7" stroke-width="1.6"/>
+    <rect x="24" y="92" width="320" height="38" rx="12" fill="#0284c7"/>
+    <rect x="24" y="116" width="320" height="14" fill="#0284c7"/>
+    <text x="42" y="116" fill="#ffffff" font-size="14.5" font-weight="700">1. 多视角视触觉感知与 3D 遥测</text>
+    <text x="330" y="115" text-anchor="end" fill="#bae6fd" font-size="11" font-family="monospace">perception.py</text>
+
+    <!-- Subcard 1: Triple-View -->
+    <rect x="40" y="144" width="288" height="156" rx="9" fill="#ffffff" stroke="#7dd3fc" stroke-width="1.2"/>
+    <text x="54" y="166" fill="#0369a1" font-size="13.5" font-weight="700">全局三视角拼图（输入 Planner）</text>
+    <rect x="54" y="177" width="142" height="108" rx="6" fill="#e0f2fe" stroke="#38bdf8" stroke-width="1"/>
+    <text x="125" y="218" text-anchor="middle" fill="#0c4a6e" font-size="12.5" font-weight="700">OVERVIEW</text>
+    <text x="125" y="238" text-anchor="middle" fill="#0369a1" font-size="11">标定世界 X 标尺 (cm)</text>
+    <text x="125" y="256" text-anchor="middle" fill="#0369a1" font-size="11">相机外参实时投影</text>
+    <rect x="204" y="177" width="110" height="50" rx="6" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1"/>
+    <text x="259" y="200" text-anchor="middle" fill="#334155" font-size="11.5" font-weight="700">L-WRIST</text>
+    <text x="259" y="217" text-anchor="middle" fill="#64748b" font-size="10.5">左手眼视角</text>
+    <rect x="204" y="235" width="110" height="50" rx="6" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1"/>
+    <text x="259" y="258" text-anchor="middle" fill="#334155" font-size="11.5" font-weight="700">R-WRIST</text>
+    <text x="259" y="275" text-anchor="middle" fill="#64748b" font-size="10.5">右手眼视角</text>
+
+    <!-- Subcard 2: Annotated Dual-View -->
+    <rect x="40" y="314" width="288" height="168" rx="9" fill="#ffffff" stroke="#7dd3fc" stroke-width="1.2"/>
+    <text x="54" y="336" fill="#0369a1" font-size="13.5" font-weight="700">高分辨率指尖标注双视图（输入手指 Agent）</text>
+    <rect x="54" y="347" width="124" height="74" rx="6" fill="#ecfeff" stroke="#22d3ee" stroke-width="1"/>
+    <text x="116" y="376" text-anchor="middle" fill="#155e75" font-size="11.5" font-weight="700">Eye-in-Hand</text>
+    <text x="116" y="395" text-anchor="middle" fill="#0e7490" font-size="10.5">左 / 右手腕特写</text>
+    <rect x="188" y="347" width="126" height="74" rx="6" fill="#ecfeff" stroke="#22d3ee" stroke-width="1"/>
+    <text x="251" y="376" text-anchor="middle" fill="#155e75" font-size="11.5" font-weight="700">External FK Zoom</text>
+    <text x="251" y="395" text-anchor="middle" fill="#0e7490" font-size="10.5">外部视角局部放大</text>
+    <!-- Fingertip anchor badges -->
+    <circle cx="70" cy="444" r="10" fill="#ef4444"/><text x="70" y="448" text-anchor="middle" fill="#fff" font-size="11" font-weight="700">T</text>
+    <circle cx="96" cy="444" r="10" fill="#22c55e"/><text x="96" y="448" text-anchor="middle" fill="#fff" font-size="11" font-weight="700">I</text>
+    <circle cx="122" cy="444" r="10" fill="#3b82f6"/><text x="122" y="448" text-anchor="middle" fill="#fff" font-size="11" font-weight="700">M</text>
+    <circle cx="148" cy="444" r="10" fill="#a855f7"/><text x="148" y="448" text-anchor="middle" fill="#fff" font-size="11" font-weight="700">R</text>
+    <circle cx="174" cy="444" r="10" fill="#f97316"/><text x="174" y="448" text-anchor="middle" fill="#fff" font-size="11" font-weight="700">L</text>
+    <text x="194" y="440" fill="#334155" font-size="11" font-weight="600">五指 FK 锚点</text>
+    <text x="194" y="456" fill="#64748b" font-size="10.5">&amp; 触觉接触高亮</text>
+    <text x="54" y="473" fill="#475569" font-size="10.5">双臂对称标注（Left / Right 自动按活跃臂切换）</text>
+
+    <!-- Subcard 3: Telemetry -->
+    <rect x="40" y="496" width="288" height="212" rx="9" fill="#ffffff" stroke="#7dd3fc" stroke-width="1.2"/>
+    <text x="54" y="518" fill="#0369a1" font-size="13.5" font-weight="700">结构化 3D 几何与触觉遥测</text>
+    <text x="54" y="542" fill="#1e293b" font-size="11.8" font-weight="600">• 五指分指节实时触觉力（N）</text>
+    <text x="64" y="559" fill="#64748b" font-size="10.8">闭合力 forces_at_closure &amp; 悬空承重力</text>
+    <text x="54" y="582" fill="#1e293b" font-size="11.8" font-weight="600">• 容器姿态倾角与内容物校验</text>
+    <text x="64" y="599" fill="#64748b" font-size="10.8">fwd_droop / right_roll + 满碗/洒出告警</text>
+    <text x="54" y="622" fill="#1e293b" font-size="11.8" font-weight="600">• 细长物体长轴朝向 &amp; 跨骑建议角</text>
+    <text x="64" y="639" fill="#64748b" font-size="10.8">long_axis_xy_deg → L/R 无奇异跨骑角</text>
+    <text x="54" y="662" fill="#1e293b" font-size="11.8" font-weight="600">• 炉口三轴净空与停止线状态</text>
+    <text x="64" y="679" fill="#64748b" font-size="10.8">X 双侧对齐 · Y 深度停止线 · top_clearance</text>
+    <text x="64" y="698" fill="#0284c7" font-size="10.5" font-weight="600">全量由实时物体 AABB 几何派生，零硬编码坐标</text>
+  </g>
+
+  <!-- ======================== COL 2 TOP: 3-AGENT BRAIN ======================== -->
+  <g id="mod-agents" filter="url(#shadow)">
+    <rect x="382" y="92" width="736" height="362" rx="12" fill="#eef2ff" stroke="#4f46e5" stroke-width="1.6"/>
+    <rect x="382" y="92" width="736" height="38" rx="12" fill="#4f46e5"/>
+    <rect x="382" y="116" width="736" height="14" fill="#4f46e5"/>
+    <text x="400" y="116" fill="#ffffff" font-size="14.5" font-weight="700">2. 分层三 Agent 有界协商架构（Hierarchical 3-Agent Bounded Negotiation）</text>
+    <text x="1104" y="115" text-anchor="end" fill="#c7d2fe" font-size="11" font-family="monospace">bimanual_runtime.py</text>
+
+    <!-- Planner Agent -->
+    <rect x="400" y="144" width="474" height="98" rx="10" fill="#ffffff" stroke="#6366f1" stroke-width="1.5"/>
+    <rect x="400" y="144" width="8" height="98" rx="4" fill="#4f46e5"/>
+    <text x="420" y="167" fill="#312e81" font-size="14" font-weight="700">Planner Agent（顶层任务规划与技能编排 VLM）</text>
+    <text x="862" y="166" text-anchor="end" fill="#6366f1" font-size="10.5" font-weight="600">Triple-View + 3D Telemetry</text>
+    <text x="420" y="189" fill="#334155" font-size="11.8">① 从技能目录动态组合 3 层 Skill 链（Task → General → Primitive）</text>
+    <text x="420" y="209" fill="#334155" font-size="11.8">② 结合视觉反馈决策动作、affordance 及闭环微调量（dx / dy / dz）</text>
+    <text x="420" y="229" fill="#334155" font-size="11.8">③ 下发子任务指令 thumb_brief 与 fingers_brief 给下层手指 Agent</text>
+
+    <!-- Thumb Agent -->
+    <rect x="400" y="284" width="218" height="154" rx="10" fill="#ffffff" stroke="#f59e0b" stroke-width="1.5"/>
+    <rect x="400" y="284" width="218" height="28" rx="10" fill="#fef3c7"/>
+    <rect x="400" y="302" width="218" height="10" fill="#fef3c7"/>
+    <text x="509" y="303" text-anchor="middle" fill="#92400e" font-size="13" font-weight="700">Thumb Agent（拇指支点）</text>
+    <text x="412" y="330" fill="#334155" font-size="11.3">• 支点角色与对掌角 opp_deg</text>
+    <text x="412" y="349" fill="#334155" font-size="11.3">• 闭合夹持力 clamp_force_n</text>
+    <text x="412" y="368" fill="#334155" font-size="11.3">• 接触几何（抓深 / 方位角）</text>
+    <text x="412" y="387" fill="#334155" font-size="11.3">• 手内调平腕角 pitch / roll</text>
+    <text x="412" y="406" fill="#334155" font-size="11.3">• 开/关门刀片深与圆弧半径</text>
+    <text x="412" y="427" fill="#b45309" font-size="10.5" font-weight="600">→ 发起提案 message_to_fingers</text>
+
+    <!-- Four-Finger Agent -->
+    <rect x="656" y="284" width="218" height="154" rx="10" fill="#ffffff" stroke="#10b981" stroke-width="1.5"/>
+    <rect x="656" y="284" width="218" height="28" rx="10" fill="#d1fae5"/>
+    <rect x="656" y="302" width="218" height="10" fill="#d1fae5"/>
+    <text x="765" y="303" text-anchor="middle" fill="#065f46" font-size="13" font-weight="700">Four-Finger Agent（四指包络）</text>
+    <text x="668" y="330" fill="#334155" font-size="11.3">• 分配 I / M / R / L 独立角色：</text>
+    <text x="676" y="348" fill="#475569" font-size="10.5">primary_oppose / cradle_support</text>
+    <text x="676" y="364" fill="#475569" font-size="10.5">anchor_hold / retract_avoid</text>
+    <text x="668" y="385" fill="#334155" font-size="11.3">• 预紧量 preload_bump_deg</text>
+    <text x="668" y="404" fill="#334155" font-size="11.3">• 持握加紧 hold_tighten_deg</text>
+    <text x="668" y="427" fill="#047857" font-size="10.5" font-weight="600">⇄ 共识判断 / 提反诉修订</text>
+
+    <!-- Arrows Planner -> Thumb / 4F -->
+    <line x1="509" y1="242" x2="509" y2="281" stroke="#4f46e5" stroke-width="1.8" marker-end="url(#arr-blue)"/>
+    <line x1="765" y1="242" x2="765" y2="281" stroke="#4f46e5" stroke-width="1.8" marker-end="url(#arr-blue)"/>
+    <text x="517" y="266" fill="#4338ca" font-size="10.5" font-weight="600">thumb_brief</text>
+    <text x="773" y="266" fill="#4338ca" font-size="10.5" font-weight="600">fingers_brief</text>
+
+    <!-- Bidirectional negotiation arrows -->
+    <line x1="618" y1="342" x2="653" y2="342" stroke="#d97706" stroke-width="1.8" marker-end="url(#arr-amber)"/>
+    <line x1="656" y1="366" x2="621" y2="366" stroke="#059669" stroke-width="1.8" marker-end="url(#arr-emerald)"/>
+    <rect x="615" y="376" width="44" height="20" rx="4" fill="#eef2ff"/>
+    <text x="637" y="390" text-anchor="middle" fill="#4338ca" font-size="10" font-weight="700">≤1 修订</text>
+
+    <!-- Verify Safety Gate -->
+    <rect x="906" y="144" width="194" height="294" rx="10" fill="#fff1f2" stroke="#e11d48" stroke-width="1.5"/>
+    <rect x="906" y="144" width="194" height="32" rx="10" fill="#e11d48"/>
+    <rect x="906" y="166" width="194" height="10" fill="#e11d48"/>
+    <text x="1003" y="165" text-anchor="middle" fill="#ffffff" font-size="13.5" font-weight="700">Verify 安全与物理校验</text>
+    <text x="918" y="198" fill="#881337" font-size="11.5" font-weight="700">① 对掌力学不变量</text>
+    <text x="922" y="215" fill="#475569" font-size="10.5">opp ≥ 30° · ≥2 对抗指</text>
+    <text x="922" y="230" fill="#475569" font-size="10.5">clamp_force ≥ 1.2 N</text>
+    <text x="918" y="256" fill="#881337" font-size="11.5" font-weight="700">② 调平方向一致性</text>
+    <text x="922" y="273" fill="#475569" font-size="10.5">拦截反向拧腕 (&gt;6°)</text>
+    <text x="922" y="288" fill="#475569" font-size="10.5">防越界倒扣打翻容器</text>
+    <text x="918" y="314" fill="#881337" font-size="11.5" font-weight="700">③ 状态与安全联锁</text>
+    <text x="922" y="331" fill="#475569" font-size="10.5">• 脱手立即清空持握态</text>
+    <text x="922" y="346" fill="#475569" font-size="10.5">• 拒绝空手调平 / 平移</text>
+    <text x="922" y="361" fill="#475569" font-size="10.5">• 未入炉/空碗拒关门</text>
+    <text x="922" y="376" fill="#475569" font-size="10.5">• 平移锁定调平腕姿</text>
+    <rect x="920" y="394" width="166" height="32" rx="6" fill="#ffe4e6" stroke="#fda4af" stroke-width="1"/>
+    <text x="1003" y="408" text-anchor="middle" fill="#9f1239" font-size="10.5" font-weight="700">未通过 → 打回重协商 (≤2次)</text>
+    <text x="1003" y="421" text-anchor="middle" fill="#be123c" font-size="10">v11 30 局 full: 0 次打回</text>
+
+    <!-- Arrow 4F -> Verify -->
+    <line x1="874" y1="354" x2="903" y2="354" stroke="#475569" stroke-width="2" marker-end="url(#arr-slate)"/>
+    <!-- Reject feedback arrow Verify -> Agents -->
+    <path d="M 906 266 L 888 266 L 888 298 L 877 298" fill="none" stroke="#e11d48" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arr-rose)"/>
+  </g>
+
+  <!-- ======================== COL 2 BOTTOM: L1 PRIMITIVES ======================== -->
+  <g id="mod-l1" filter="url(#shadow)">
+    <rect x="382" y="486" width="736" height="238" rx="12" fill="#ecfdf5" stroke="#059669" stroke-width="1.6"/>
+    <rect x="382" y="486" width="736" height="36" rx="12" fill="#059669"/>
+    <rect x="382" y="508" width="736" height="14" fill="#059669"/>
+    <text x="400" y="509" fill="#ffffff" font-size="14.5" font-weight="700">3. L1 通用触觉与运动学原语层（General Tactile &amp; Kinematics Primitives）</text>
+    <text x="1104" y="508" text-anchor="end" fill="#a7f3d0" font-size="11" font-family="monospace">bimanual_primitives.py · kinematics.py</text>
+
+    <!-- 2x3 Grid (w=222, h=80, gap=14) -->
+    <!-- Card 1 -->
+    <rect x="402" y="534" width="222" height="82" rx="8" fill="#ffffff" stroke="#6ee7b7" stroke-width="1.2"/>
+    <text x="414" y="555" fill="#065f46" font-size="12.5" font-weight="700">DLS-IK &amp; 偏置雅可比</text>
+    <text x="414" y="574" fill="#334155" font-size="11">• 掌心偏置点位姿闭环跟踪</text>
+    <text x="414" y="591" fill="#334155" font-size="11">• 双臂对称无奇异跨骑角</text>
+    <text x="414" y="607" fill="#64748b" font-size="10.2">ik_move · offset_point_jacobian</text>
+
+    <!-- Card 2 -->
+    <rect x="638" y="534" width="222" height="82" rx="8" fill="#ffffff" stroke="#6ee7b7" stroke-width="1.2"/>
+    <text x="650" y="555" fill="#065f46" font-size="12.5" font-weight="700">100 Hz 触觉力闭合抓取</text>
+    <text x="650" y="574" fill="#334155" font-size="11">• 防推飞锚定 + 双侧力闭合</text>
+    <text x="650" y="591" fill="#334155" font-size="11">• 旋转不变细长物检测</text>
+    <text x="650" y="607" fill="#64748b" font-size="10.2">execute_tactile_grasp · thin_object</text>
+
+    <!-- Card 3 -->
+    <rect x="874" y="534" width="224" height="82" rx="8" fill="#ffffff" stroke="#6ee7b7" stroke-width="1.2"/>
+    <text x="886" y="555" fill="#065f46" font-size="12.5" font-weight="700">倾斜容器 3D 碗沿投影</text>
+    <text x="886" y="574" fill="#334155" font-size="11">• 四元数法向精准投影真沿</text>
+    <text x="886" y="591" fill="#334155" font-size="11">• 放平 0.00 mm 误差 / 倾斜不抓空</text>
+    <text x="886" y="607" fill="#64748b" font-size="10.2">grasp_object (near_rim / side_rim)</text>
+
+    <!-- Card 4 -->
+    <rect x="402" y="628" width="222" height="82" rx="8" fill="#ffffff" stroke="#34d399" stroke-width="1.5"/>
+    <text x="414" y="649" fill="#065f46" font-size="12.5" font-weight="700">单指阻抗力上限锁存 ★</text>
+    <text x="414" y="668" fill="#334155" font-size="11">• 抬升 22N / 调平 25N 锁存</text>
+    <text x="414" y="685" fill="#334155" font-size="11">• 消除光滑锥壁过压楔挤弹出</text>
+    <text x="414" y="701" fill="#059669" font-size="10.2" font-weight="600">R06 稳过率 68.8% → 90.0%</text>
+
+    <!-- Card 5 -->
+    <rect x="638" y="628" width="222" height="82" rx="8" fill="#ffffff" stroke="#34d399" stroke-width="1.5"/>
+    <text x="650" y="649" fill="#065f46" font-size="12.5" font-weight="700">边抬边调平协同插值 ★</text>
+    <text x="650" y="668" fill="#334155" font-size="11">• ≤2°/步慢速手内旋转调平</text>
+    <text x="650" y="685" fill="#334155" font-size="11">• 协同抬升避桌 + 调平后顶框回落</text>
+    <text x="650" y="701" fill="#059669" font-size="10.2" font-weight="600">30 局 R06 甩出法棍 0 / 30</text>
+
+    <!-- Card 6 -->
+    <rect x="874" y="628" width="224" height="82" rx="8" fill="#ffffff" stroke="#6ee7b7" stroke-width="1.2"/>
+    <text x="886" y="649" fill="#065f46" font-size="12.5" font-weight="700">铰链门圆弧操作与静置</text>
+    <text x="886" y="668" fill="#334155" font-size="11">• 右手刀片探缝开门 / 左手扫关门</text>
+    <text x="886" y="685" fill="#334155" font-size="11">• 关门多段静置等待微颤衰减</text>
+    <text x="886" y="701" fill="#64748b" font-size="10.2">open / close_hinge_door (30/30)</text>
+  </g>
+
+  <!-- ======================== COL 3 TOP: 3-LAYER SKILL TREE ======================== -->
+  <g id="mod-skills" filter="url(#shadow)">
+    <rect x="1156" y="92" width="420" height="362" rx="12" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.6"/>
+    <rect x="1156" y="92" width="420" height="38" rx="12" fill="#7c3aed"/>
+    <rect x="1156" y="116" width="420" height="14" fill="#7c3aed"/>
+    <text x="1174" y="116" fill="#ffffff" font-size="14.5" font-weight="700">4. 三层可组合技能库（Skill Library）</text>
+    <text x="1562" y="115" text-anchor="end" fill="#ddd6fe" font-size="11" font-family="monospace">skills/ · skill_manager.py</text>
+
+    <!-- Layer 1: Task -->
+    <rect x="1174" y="144" width="384" height="92" rx="9" fill="#ffffff" stroke="#a78bfa" stroke-width="1.3"/>
+    <rect x="1184" y="154" width="84" height="22" rx="11" fill="#7c3aed"/>
+    <text x="1226" y="169" text-anchor="middle" fill="#ffffff" font-size="10.8" font-weight="700">L3 Task</text>
+    <text x="1278" y="170" fill="#4c1d95" font-size="12.8" font-weight="700">任务级技能卡片</text>
+    <text x="1186" y="195" fill="#334155" font-size="11.3">• microwave_bowl_loading_official（四阶段编排）</text>
+    <text x="1186" y="213" fill="#475569" font-size="10.8">  双臂交接预留 6 点钟抓位 · 过门槛净空 · 先撤手再关门</text>
+    <text x="1186" y="229" fill="#64748b" font-size="10.5">• tennis_ball_pick（单手通用基准任务）</text>
+
+    <!-- Layer 2: General -->
+    <rect x="1174" y="248" width="384" height="92" rx="9" fill="#ffffff" stroke="#a78bfa" stroke-width="1.3"/>
+    <rect x="1184" y="258" width="84" height="22" rx="11" fill="#8b5cf6"/>
+    <text x="1226" y="273" text-anchor="middle" fill="#ffffff" font-size="10.8" font-weight="700">L2 General</text>
+    <text x="1278" y="274" fill="#4c1d95" font-size="12.8" font-weight="700">通用操作技能（跨物体复用）</text>
+    <!-- Pill tags -->
+    <rect x="1186" y="287" width="110" height="21" rx="5" fill="#ede9fe"/><text x="1241" y="301" text-anchor="middle" fill="#5b21b6" font-size="10.8" font-weight="600">ellipsoid_pinch</text>
+    <rect x="1304" y="287" width="84" height="21" rx="5" fill="#ede9fe"/><text x="1346" y="301" text-anchor="middle" fill="#5b21b6" font-size="10.8" font-weight="600">rim_pinch</text>
+    <rect x="1396" y="287" width="110" height="21" rx="5" fill="#ede9fe"/><text x="1451" y="301" text-anchor="middle" fill="#5b21b6" font-size="10.8" font-weight="600">side_rim_pinch</text>
+    <rect x="1186" y="313" width="116" height="21" rx="5" fill="#f3e8ff"/><text x="1244" y="327" text-anchor="middle" fill="#6b21a8" font-size="10.8">cylindrical_grasp</text>
+    <rect x="1310" y="313" width="110" height="21" rx="5" fill="#f3e8ff"/><text x="1365" y="327" text-anchor="middle" fill="#6b21a8" font-size="10.8">spherical_wrap</text>
+    <rect x="1428" y="313" width="114" height="21" rx="5" fill="#f3e8ff"/><text x="1485" y="327" text-anchor="middle" fill="#6b21a8" font-size="10.8">bimanual_coop</text>
+
+    <!-- Layer 3: Primitive -->
+    <rect x="1174" y="352" width="384" height="86" rx="9" fill="#ffffff" stroke="#a78bfa" stroke-width="1.3"/>
+    <rect x="1184" y="362" width="84" height="22" rx="11" fill="#a855f7"/>
+    <text x="1226" y="377" text-anchor="middle" fill="#ffffff" font-size="10.8" font-weight="700">L1 Motor</text>
+    <text x="1278" y="378" fill="#4c1d95" font-size="12.8" font-weight="700">原子运动技能卡片</text>
+    <rect x="1186" y="395" width="84" height="28" rx="6" fill="#faf5ff" stroke="#c4b5fd"/><text x="1228" y="413" text-anchor="middle" fill="#5b21b6" font-size="11.5" font-weight="600">approach</text>
+    <rect x="1278" y="395" width="76" height="28" rx="6" fill="#faf5ff" stroke="#c4b5fd"/><text x="1316" y="413" text-anchor="middle" fill="#5b21b6" font-size="11.5" font-weight="600">grasp</text>
+    <rect x="1362" y="395" width="68" height="28" rx="6" fill="#faf5ff" stroke="#c4b5fd"/><text x="1396" y="413" text-anchor="middle" fill="#5b21b6" font-size="11.5" font-weight="600">lift</text>
+    <rect x="1438" y="395" width="106" height="28" rx="6" fill="#faf5ff" stroke="#c4b5fd"/><text x="1491" y="413" text-anchor="middle" fill="#5b21b6" font-size="11.5" font-weight="600">place_release</text>
+  </g>
+
+  <!-- ======================== COL 3 BOTTOM: SIM / HARDWARE ======================== -->
+  <g id="mod-sim" filter="url(#shadow)">
+    <rect x="1156" y="486" width="420" height="238" rx="12" fill="#f8fafc" stroke="#334155" stroke-width="1.6"/>
+    <rect x="1156" y="486" width="420" height="36" rx="12" fill="#1e293b"/>
+    <rect x="1156" y="508" width="420" height="14" fill="#1e293b"/>
+    <text x="1174" y="509" fill="#ffffff" font-size="14.5" font-weight="700">5. 仿真 / 真机执行端（Bench2Dex）</text>
+    <text x="1562" y="508" text-anchor="end" fill="#94a3b8" font-size="11" font-family="monospace">sim_hardware_server.py</text>
+
+    <rect x="1174" y="534" width="384" height="82" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+    <text x="1188" y="555" fill="#0f172a" font-size="12.8" font-weight="700">Dual UR5 + 20-DOF ShadowHand（Isaac Lab 5.1）</text>
+    <text x="1188" y="575" fill="#334155" font-size="11.3">• 严格保留官方原生驱动参数：kp=800, kd=40, effort=400</text>
+    <text x="1188" y="594" fill="#334155" font-size="11.3">• 8 卡并行独立 RPC 端口（19090..19097），支持断点续跑</text>
+    <text x="1188" y="610" fill="#64748b" font-size="10.2">HardwareRPCClient ↔ HardwareRPCServer (JSON + PNG Wire Protocol)</text>
+
+    <rect x="1174" y="628" width="384" height="82" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+    <text x="1188" y="649" fill="#0f172a" font-size="12.8" font-weight="700">官方 Bench2Dex 四档泛化评测协议</text>
+    <rect x="1188" y="659" width="76" height="22" rx="5" fill="#f1f5f9" stroke="#cbd5e1"/><text x="1226" y="674" text-anchor="middle" fill="#334155" font-size="10.8" font-weight="600">none</text>
+    <rect x="1272" y="659" width="84" height="22" rx="5" fill="#e0f2fe" stroke="#7dd3fc"/><text x="1314" y="674" text-anchor="middle" fill="#0369a1" font-size="10.8" font-weight="600">vis (inv)</text>
+    <rect x="1364" y="659" width="88" height="22" rx="5" fill="#fef3c7" stroke="#fcd34d"/><text x="1408" y="674" text-anchor="middle" fill="#92400e" font-size="10.8" font-weight="600">spat (cov)</text>
+    <rect x="1460" y="659" width="86" height="22" rx="5" fill="#dcfce7" stroke="#4ade80"/><text x="1503" y="674" text-anchor="middle" fill="#166534" font-size="10.8" font-weight="700">full (all)</text>
+    <text x="1188" y="699" fill="#475569" font-size="10.5">桌高 ±5 cm · 物体位姿 ±2cm/±10° · 未见房间/台面/杂物/相机抖动</text>
+  </g>
+
+  <!-- ======================== INTER-BLOCK CONNECTORS ======================== -->
+  <!-- Col 1 -> Col 2 Top (Perception -> 3-Agent Brain) -->
+  <line x1="344" y1="265" x2="379" y2="265" stroke="#0284c7" stroke-width="2.4" marker-end="url(#arr-blue)"/>
+  <text x="363" y="254" text-anchor="middle" fill="#0369a1" font-size="10" font-weight="700">视触</text>
+  <text x="363" y="282" text-anchor="middle" fill="#0369a1" font-size="10" font-weight="700">状态</text>
+
+  <!-- Col 3 Top -> Col 2 Top (Skill Library -> 3-Agent Brain) -->
+  <line x1="1156" y1="265" x2="1121" y2="265" stroke="#7c3aed" stroke-width="2.2" stroke-dasharray="5 3" marker-end="url(#arr-violet)"/>
+  <text x="1138" y="253" text-anchor="middle" fill="#6d28d9" font-size="10" font-weight="700">技能</text>
+  <text x="1138" y="282" text-anchor="middle" fill="#6d28d9" font-size="10" font-weight="700">注入</text>
+
+  <!-- Col 2 Top (Verify) -> Col 2 Bottom (L1 Primitives) -->
+  <line x1="1003" y1="454" x2="1003" y2="483" stroke="#059669" stroke-width="2.4" marker-end="url(#arr-emerald)"/>
+  <rect x="854" y="459" width="142" height="20" rx="4" fill="#ffffff" stroke="#a7f3d0"/>
+  <text x="925" y="473" text-anchor="middle" fill="#047857" font-size="10.5" font-weight="700">校验通过 → 动作与手部参数</text>
+
+  <!-- Col 2 Bottom (L1) -> Col 3 Bottom (Sim/Hardware) -->
+  <line x1="1118" y1="605" x2="1153" y2="605" stroke="#334155" stroke-width="2.4" marker-end="url(#arr-slate)"/>
+  <text x="1136" y="593" text-anchor="middle" fill="#334155" font-size="10" font-weight="700">RPC</text>
+  <text x="1136" y="622" text-anchor="middle" fill="#334155" font-size="10" font-weight="700">执行</text>
+
+  <!-- Bottom Closed-Loop Feedback Bus: Sim -> Perception -->
+  <path d="M 1366 724 L 1366 751 L 184 751 L 184 727" fill="none" stroke="#2563eb" stroke-width="2.4" marker-end="url(#arr-blue)"/>
+  <rect x="546" y="739" width="468" height="24" rx="12" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.2"/>
+  <text x="780" y="755" text-anchor="middle" fill="#1d4ed8" font-size="11.5" font-weight="700">闭环观测回传（t → t+1）：多视角 RGB · 关节状态 · 五指触觉力 · 官方阶段终态</text>
+
+  <!-- ======================== BOTTOM KPI RESULTS STRIP ======================== -->
+  <g id="mod-results" filter="url(#shadow)">
+    <!-- KPI 1: Full 30-Ep -->
+    <rect x="24" y="778" width="296" height="104" rx="10" fill="#f0fdf4" stroke="#16a34a" stroke-width="1.6"/>
+    <text x="40" y="800" fill="#166534" font-size="12" font-weight="700">官方 Full 全扰动（30 局, v11）</text>
+    <text x="40" y="838" fill="#15803d" font-size="30" font-weight="800">80.0%</text>
+    <text x="144" y="836" fill="#166534" font-size="14" font-weight="700">(24 / 30)</text>
+    <text x="40" y="859" fill="#334155" font-size="11">Wilson 95% CI: [62.7%, 90.5%]</text>
+    <text x="40" y="874" fill="#475569" font-size="10.5">4 批次稳定 75.0% ~ 87.5%（低方差）</text>
+
+    <!-- KPI 2: Vis -->
+    <rect x="338" y="778" width="296" height="104" rx="10" fill="#f0f9ff" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="354" y="800" fill="#075985" font-size="12" font-weight="700">官方 Vis 视觉泛化（inv_only）</text>
+    <text x="354" y="838" fill="#0369a1" font-size="30" font-weight="800">100.0%</text>
+    <text x="478" y="836" fill="#075985" font-size="14" font-weight="700">(8 / 8)</text>
+    <text x="354" y="859" fill="#334155" font-size="11">平均仅 12.0 轮 · 0 次 Verify 拦截</text>
+    <text x="354" y="874" fill="#475569" font-size="10.5">未见房间 / 材质 / 杂物 / 相机外参抖动</text>
+
+    <!-- KPI 3: None Hardest Batch -->
+    <rect x="652" y="778" width="296" height="104" rx="10" fill="#eef2ff" stroke="#4f46e5" stroke-width="1.5"/>
+    <text x="668" y="800" fill="#3730a3" font-size="12" font-weight="700">None 原最难批复测（ep20..27）</text>
+    <text x="668" y="838" fill="#4338ca" font-size="30" font-weight="800">100.0%</text>
+    <text x="792" y="836" fill="#3730a3" font-size="14" font-weight="700">(7 / 7)</text>
+    <text x="668" y="859" fill="#334155" font-size="11">从 v5 基线 25.0% → 100.0%</text>
+    <text x="668" y="874" fill="#475569" font-size="10.5">平均 12.1 轮 · 全流程零撞框零空抓</text>
+
+    <!-- KPI 4: Stage Funnel -->
+    <rect x="966" y="778" width="296" height="104" rx="10" fill="#fefce8" stroke="#ca8a04" stroke-width="1.5"/>
+    <text x="982" y="800" fill="#854d0e" font-size="12" font-weight="700">Full 30 局阶段漏斗通过率</text>
+    <text x="982" y="827" fill="#1e293b" font-size="12.5" font-weight="700">S1 开门 100%  ·  S2 装碗 100%</text>
+    <text x="982" y="848" fill="#1e293b" font-size="12.5" font-weight="700">R05 抓碗 100% ·  R06 调平 90%</text>
+    <text x="982" y="871" fill="#a16207" font-size="11" font-weight="600">R06 甩出法棍 0/30 · 入炉后关门 24/24</text>
+
+    <!-- KPI 5: Efficiency & Cost -->
+    <rect x="1280" y="778" width="296" height="104" rx="10" fill="#faf5ff" stroke="#9333ea" stroke-width="1.5"/>
+    <text x="1296" y="800" fill="#6b21a8" font-size="12" font-weight="700">闭环效率、安全与推理成本（Full 30局）</text>
+    <text x="1296" y="836" fill="#7e22ce" font-size="26" font-weight="800">13.8 轮</text>
+    <text x="1406" y="836" fill="#6b21a8" font-size="15" font-weight="700">· $1.32 / 局</text>
+    <text x="1296" y="859" fill="#334155" font-size="11">Verify 拦截：0 次 / 30 局（安全合规）</text>
+    <text x="1296" y="874" fill="#475569" font-size="10.5">8 卡并行评测 · 无需数据采集与策略训练</text>
+  </g>
+</svg>

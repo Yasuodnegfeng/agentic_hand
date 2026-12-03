@@ -1,0 +1,5 @@
+# Controller process (any Python >= 3.10). Pillow + NumPy enable the annotated dual-view;
+# without them raw camera PNGs are sent instead.
+pillow>=10
+numpy>=1.24
+# Simulator endpoint runs inside the Bench2Dex Isaac Lab runtime (see scripts/launch_sim_server.sh).

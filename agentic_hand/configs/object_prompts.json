@@ -1,0 +1,50 @@
+{
+  "_comment": "Data-only open-vocabulary SAM 3 text query ladders per Bench2Dex asset ID. Kept strictly outside the frozen, task-agnostic perception server/geometry code (which falls back automatically to ID-derived noun phrases for any unlisted object).",
+  "obj_130_tray_1": [
+    "brown rectangular serving tray",
+    "rectangular tray",
+    "serving tray",
+    "tray"
+  ],
+  "obj_002_master_chef_can_2": [
+    "blue cylinder can with white lid",
+    "blue coffee can with white lid",
+    "blue cylindrical coffee can",
+    "blue can"
+  ],
+  "obj_171_msg_3": [
+    "green and yellow seasoning bottle",
+    "green yellow cylinder bottle",
+    "small green bottle",
+    "spice bottle"
+  ],
+  "obj_151_milk_box_4": [
+    "white milk carton",
+    "white rectangular milk box",
+    "milk carton",
+    "white box"
+  ],
+  "obj_010_potted_meat_can_5": [
+    "small rectangular blue yellow spam tin can",
+    "small rectangular blue yellow can",
+    "spam meat can",
+    "small rectangular tin can"
+  ],
+  "obj_104_microwave_2": [
+    "microwave oven",
+    "microwave"
+  ],
+  "obj_024_bowl_3": [
+    "ceramic bowl",
+    "bowl"
+  ],
+  "obj_163_baguette_1": [
+    "french baguette bread",
+    "baguette",
+    "bread"
+  ],
+  "obj_056_tennis_ball_3": [
+    "yellow tennis ball",
+    "tennis ball"
+  ]
+}
