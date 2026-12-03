@@ -1,0 +1,40 @@
+{
+  "bundle_name": "canned_spat_v10",
+  "task_name": "canned_food_tray_arrangement",
+  "version": "v10",
+  "parent_bundle": "/mnt/hwdata/zly/agentic_hand/skills/compiled/canned_spat_v9",
+  "created_at": "2026-12-02T02:22:53Z",
+  "wall_time_s": 151.23,
+  "model": "gpt-6.1-sol",
+  "source_video": "/mnt/hwdata/zly/agentic_hand/assets/demos/26_canned_food_official_upright.mp4",
+  "embodiment_detected": "dexterous_robot_hand",
+  "group_size": 8,
+  "contrast_mode": "mixed_pass_vs_fail",
+  "group_opaque_successes": 1,
+  "num_rubric_checks": 13,
+  "num_verifier_escalations": 0,
+  "num_occluded_hypotheses": 0,
+  "num_tactile_attested_resolutions": 8,
+  "token_usage": {
+    "calls": 11,
+    "input_tokens": 188768,
+    "cached_tokens": 0,
+    "output_tokens": 20917,
+    "reasoning_tokens": 1329,
+    "total_tokens": 209685,
+    "fixed_deduction_tokens": 0,
+    "estimated_cost_usd": 0.785675,
+    "pricing_usd_per_1m": {
+      "input": 2.5,
+      "cached_input": 0.25,
+      "output": 15.0
+    }
+  },
+  "files": {
+    "planner_skill": "planner_skill.md",
+    "thumb_skill": "thumb_skill.md",
+    "four_finger_skill": "four_finger_skill.md",
+    "physical_rubric": "physical_rubric.json",
+    "evolution_report": "evolution_report.json"
+  }
+}

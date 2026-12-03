@@ -1,0 +1,203 @@
+{
+  "llm": {
+    "provider": "OpenAI-Compatible",
+    "wire_api": "chat",
+    "model": "gpt-6.1-sol",
+    "api_key": "",
+    "base_url": "https://api.openai.com/v1",
+    "base_url_env": "OPENAI_BASE_URL",
+    "api_key_env": "OPENAI_API_KEY",
+    "reasoning_effort": "medium",
+    "store": false,
+    "temperature": null,
+    "max_tokens": 6000,
+    "timeout_s": 120.0,
+    "max_retries": 10,
+    "pricing_usd_per_1m": {
+      "input": 2.5,
+      "cached_input": 0.25,
+      "output": 15.0
+    }
+  },
+  "hardware_rpc": {
+    "host": "127.0.0.1",
+    "port": 19090,
+    "timeout_s": 120.0
+  },
+  "perception": {
+    "wrist_camera_id": "cam_wrist_right",
+    "external_camera_id": "cam_stereo_left",
+    "fallback_external_camera_id": "cam_chest",
+    "crop_half_size_px": 150,
+    "panel_size_px": [
+      480,
+      480
+    ],
+    "contact_highlight_threshold_n": 0.02
+  },
+  "verify": {
+    "max_joint_step_deg": 35.0,
+    "contact_active_threshold_n": 0.02,
+    "unbalanced_push_max_delta_deg": 8.0,
+    "min_contacts_for_lift": 2,
+    "max_verify_retries": 2,
+    "workspace_bounds_m": {
+      "x": [
+        -0.95,
+        0.95
+      ],
+      "y": [
+        -0.55,
+        0.55
+      ],
+      "z": [
+        0.755,
+        1.35
+      ]
+    }
+  },
+  "harness": {
+    "chunk_duration_s": 0.35,
+    "lift_delta_z_m": 0.12,
+    "hold_duration_s": 5.0,
+    "ik_max_iters": 40,
+    "ik_damping": 0.005,
+    "ik_pos_tol_m": 0.008,
+    "ik_step_duration_s": 0.12,
+    "ik_max_joint_step_deg": 5.0,
+    "default_pregrasp_clearance_m": 0.055,
+    "transit_clearance_m": 0.15
+  },
+  "hand": {
+    "_note": "palm_grasp_offset_m = palmar grasp cage center in the ShadowHand palm-link frame (+z is along palm from wrist toward fingers, -y is palmar normal). palm_orientation_matrix = desired palm-link rotation in world (columns = palm x/y/z axes: palm facing down, fingers pointing +y).",
+    "palm_grasp_offset_m": [
+      0.015,
+      -0.04,
+      0.105
+    ],
+    "palm_orientation_matrix": [
+      [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        1.0
+      ],
+      [
+        0.0,
+        1.0,
+        0.0
+      ]
+    ]
+  },
+  "sim_server": {
+    "physics_dt_s": 0.01,
+    "finger_kp": null,
+    "finger_kd": null,
+    "finger_effort_nm": null,
+    "ready_arm_joint_pos_rad": {
+      "shoulder_pan_joint": 2.261,
+      "shoulder_lift_joint": -2.082,
+      "elbow_joint": 2.537,
+      "wrist_1_joint": -0.455,
+      "wrist_2_joint": 2.261,
+      "wrist_3_joint": -0.0015
+    },
+    "left_ready_arm_joint_pos_rad": {
+      "L_arm_shoulder_pan_joint": -1.5708,
+      "L_arm_shoulder_lift_joint": 1.5708,
+      "L_arm_elbow_joint": -1.5708,
+      "L_arm_wrist_1_joint": 0.0,
+      "L_arm_wrist_2_joint": -1.5708,
+      "L_arm_wrist_3_joint": 0.0
+    }
+  },
+  "video": {
+    "enabled": true,
+    "fps": 20,
+    "step_stride": 5
+  },
+  "skills": {
+    "control_mode": "primitives",
+    "skill_mode": "human",
+    "role_skills_dir": null,
+    "enable_task": true,
+    "enable_general": true
+  },
+  "negotiation": {
+    "private_tactile": true,
+    "max_negotiation_rounds": 2,
+    "mode": "econ_tactile_equilibrium",
+    "tactile_handshake_probe": true,
+    "non_grasp_fast_path": true
+  },
+  "tasks": {
+    "tennis_ball": {
+      "scene_yaml": "scenes/27_ball_box_loading.yaml",
+      "object_id": "obj_056_tennis_ball_3",
+      "object_position_m": [
+        0.55,
+        0.11
+      ],
+      "instruction": "Use the right dexterous hand to stably grasp the tennis ball on the table, lift it at least 10 cm above the tabletop, and hold it steadily for 5 seconds without dropping.",
+      "position_jitter_cm": 1.0,
+      "max_agent_rounds": 20
+    },
+    "microwave_bowl": {
+      "scene_yaml": "scenes/44_microwave_bowl_loading.yaml",
+      "object_id": "obj_024_bowl_3",
+      "object_position_m": [
+        0.5,
+        0.3
+      ],
+      "instruction": "Use the right dexterous hand to grasp the rim of the open bowl on the table without flipping it, lift it at least 10 cm above the tabletop, and hold it steadily for 5 seconds.",
+      "position_jitter_cm": 0.5,
+      "max_agent_rounds": 10
+    },
+    "microwave_bowl_loading": {
+      "scene_yaml": "scenes/44_microwave_bowl_loading.yaml",
+      "full_scene": true,
+      "bimanual": true,
+      "object_id": "obj_024_bowl_3",
+      "container_id": "obj_024_bowl_3",
+      "task_skill": "microwave_bowl_loading_official",
+      "tracked_objects": [
+        "obj_104_microwave_2",
+        "obj_024_bowl_3",
+        "obj_163_baguette_1"
+      ],
+      "official_evaluator": "success.custom.task_44_microwave_bowl_loading",
+      "instruction": "Complete the official Bench2Dex Microwave Bowl Loading task: (1) open the microwave door (obj_104_microwave_2), (2) move the empty bowl (obj_024_bowl_3) to the open loading tabletop in front of the microwave and place the baguette (obj_163_baguette_1) cleanly inside the bowl, (3) carry the loaded bowl upright into the microwave cavity and release it cleanly with the arm retracted clear, and (4) close the microwave door fully.",
+      "position_jitter_cm": 0.0,
+      "max_agent_rounds": 22
+    },
+    "canned_food_tray_arrangement": {
+      "scene_yaml": "scenes/26_canned_food_tray_line_arrangement.yaml",
+      "full_scene": true,
+      "bimanual": true,
+      "object_id": "obj_002_master_chef_can_2",
+      "container_id": "obj_130_tray_1",
+      "tracked_objects": [
+        "obj_130_tray_1",
+        "obj_002_master_chef_can_2",
+        "obj_171_msg_3",
+        "obj_151_milk_box_4",
+        "obj_010_potted_meat_can_5"
+      ],
+      "object_upright_axis": {
+        "obj_002_master_chef_can_2": "z",
+        "obj_171_msg_3": "y",
+        "obj_151_milk_box_4": "y",
+        "obj_010_potted_meat_can_5": "z"
+      },
+      "official_evaluator": "success.custom.task_26_canned_food_tray_line_arrangement",
+      "task_skill": "canned_food_tray_arrangement",
+      "instruction": "Complete the official Bench2Dex Canned Food Tray Arrangement task: use the left hand to grasp and place obj_002_master_chef_can_2 (master chef can) and obj_171_msg_3 (MSG bottle) upright onto the tray (obj_130_tray_1), and use the right hand to grasp and place obj_151_milk_box_4 (milk box) and obj_010_potted_meat_can_5 (potted meat can) upright onto the tray. Keep all four items upright (tilt <= 25 deg), well spaced on the tray, and static.",
+      "position_jitter_cm": 0.0,
+      "max_agent_rounds": 22
+    }
+  }
+}
