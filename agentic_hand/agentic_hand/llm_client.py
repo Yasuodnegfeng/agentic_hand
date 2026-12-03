@@ -98,11 +98,14 @@ def _estimate_png_high_detail_tokens(png_bytes: bytes) -> int:
                 if max(w, h) > 2048:
                     scale = 2048.0 / max(w, h)
                     w, h = int(round(w * scale)), int(round(h * scale))
-                if min(w, h) > 768:
-                    scale = 768.0 / min(w, h)
-                    w, h = int(round(w * scale)), int(round(h * scale))
-                tiles = math.ceil(w / 512.0) * math.ceil(h / 512.0)
-                return 85 + 170 * max(1, tiles)
+                patch32_est = math.ceil(w / 32.0) * math.ceil(h / 32.0)
+                w_tile, h_tile = w, h
+                if min(w_tile, h_tile) > 768:
+                    scale = 768.0 / min(w_tile, h_tile)
+                    w_tile, h_tile = int(round(w_tile * scale)), int(round(h_tile * scale))
+                tiles = math.ceil(w_tile / 512.0) * math.ceil(h_tile / 512.0)
+                tile_est = 85 + 170 * max(1, tiles)
+                return max(tile_est, patch32_est)
     except Exception:
         pass
     return 1450
@@ -116,9 +119,10 @@ def _estimate_request_input_tokens(
 ) -> int:
     """Conservative upper-ish token estimate for a single stateless multimodal tool call."""
     text = f"{system_prompt}\n{user_text}\n{json.dumps(tool_schema, ensure_ascii=False)}"
-    ascii_chars = sum(1 for ch in text if ord(ch) < 128)
-    non_ascii_chars = len(text) - ascii_chars
-    text_tokens = int(ascii_chars / 3.6 + non_ascii_chars * 1.25)
+    ascii_word = sum(1 for ch in text if ord(ch) < 128 and (ch.isalpha() or ch in " \t\n"))
+    ascii_sym = sum(1 for ch in text if ord(ch) < 128) - ascii_word
+    non_ascii_chars = sum(1 for ch in text if ord(ch) >= 128)
+    text_tokens = int(ascii_word / 3.6 + ascii_sym / 2.0 + non_ascii_chars * 1.25)
     img_tokens = sum(_estimate_png_high_detail_tokens(p) for p in images_png)
     return max(500, text_tokens + img_tokens + 250)
 
@@ -150,8 +154,13 @@ def _detect_dirty_channel(
     if cached_tok > max(int(est_input_tokens * 1.4), est_input_tokens + 4_000):
         return f"impossible_cache(in={in_tok:,}, cache={cached_tok:,}, rt={reason_tok}, est≈{est_input_tokens:,})"
 
-    # Signature B: degraded/spoofed upstream model (inflated input tokenization + zero reasoning when requested)
-    if reasoning_effort and reason_tok == 0 and in_tok > max(int(est_input_tokens * 1.32), est_input_tokens + 2_000):
+    # Signature B: degraded/spoofed upstream model (inflated input tokenization + zero reasoning when medium/high/xhigh requested)
+    effort_norm = str(reasoning_effort or "").strip().lower()
+    if (
+        effort_norm in ("medium", "high", "xhigh")
+        and reason_tok == 0
+        and in_tok > max(int(est_input_tokens * 1.32), est_input_tokens + 2_000)
+    ):
         return f"zero_reasoning_inflated_input(in={in_tok:,}, cache={cached_tok:,}, rt=0, est≈{est_input_tokens:,})"
 
     return None
