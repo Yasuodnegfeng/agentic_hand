@@ -93,14 +93,34 @@ for ((ep=1; ep<=EPOCHS; ep++)); do
     NEXT_BUNDLE="${OUT_PREFIX}_${NEXT_VER}"
     TAG="evo-${PREFIX_BASE}-${CUR_VER}-to-${NEXT_VER}"
     ROLLOUT_DIR="$ROOT/outputs/$TASK/dev-ep0-${DEV_PROFILE}-x${GROUP_SIZE}-${TAG}"
+    DEV_OFFSET="$("$PY" -c 'import sys; s=sys.argv[1].strip().lower(); ep=int(sys.argv[2]); print(int(s[1:])*10 if s.startswith("v") and s[1:].isdigit() else (ep-1)*10)' "$CUR_VER" "$ep")"
 
-    echo "------------------------------------------------------------"
-    echo "[Epoch $ep/$EPOCHS] Running G=$GROUP_SIZE parallel dev rollouts (profile=$DEV_PROFILE, split=$AGENTIC_GENERALIZATION_SPLIT, perception=$AGENTIC_PERCEPTION_MODE, tactile=$AGENTIC_TACTILE_MODE): $CUR_BUNDLE ($CUR_VER -> $NEXT_VER)"
-    echo "------------------------------------------------------------"
-    AGENTIC_SKILL_MODE=compiled \
-    AGENTIC_ROLE_SKILLS_DIR="$(cd "$CUR_BUNDLE" && pwd)" \
-    AGENTIC_DEV_SEED_OFFSET="$(( (ep - 1) * 10 ))" \
-        bash "$ROOT/scripts/run_dev_ep0.sh" "$TASK" "$GROUP_SIZE" "$TAG" "$DEV_PROFILE"
+    if [[ -f "$NEXT_BUNDLE/manifest.json" ]]; then
+        echo "------------------------------------------------------------"
+        echo "[Epoch $ep/$EPOCHS] Skipping $CUR_VER -> $NEXT_VER ($NEXT_BUNDLE/manifest.json already exists)"
+        echo "------------------------------------------------------------"
+        CUR_BUNDLE="$NEXT_BUNDLE"
+        continue
+    fi
+
+    rollout_done=0
+    if [[ -f "$ROLLOUT_DIR/combined_summary.json" ]]; then
+        rollout_done="$("$PY" -c 'import json,sys; s=json.load(open(sys.argv[1])); g=int(sys.argv[2]); ex=s.get("worker_exit_codes") or {}; ok_ex=bool(ex) and all(int(v)==0 for v in ex.values()); print(1 if int(s.get("completed_trials",0))>=g and len(s.get("trials",[]))>=g and ok_ex else 0)' "$ROLLOUT_DIR/combined_summary.json" "$GROUP_SIZE" 2>/dev/null || echo 0)"
+    fi
+
+    if [[ "$rollout_done" == "1" ]]; then
+        echo "------------------------------------------------------------"
+        echo "[Epoch $ep/$EPOCHS] Reusing completed G=$GROUP_SIZE dev rollouts at $ROLLOUT_DIR"
+        echo "------------------------------------------------------------"
+    else
+        echo "------------------------------------------------------------"
+        echo "[Epoch $ep/$EPOCHS] Running G=$GROUP_SIZE parallel dev rollouts (profile=$DEV_PROFILE, split=$AGENTIC_GENERALIZATION_SPLIT, perception=$AGENTIC_PERCEPTION_MODE, tactile=$AGENTIC_TACTILE_MODE): $CUR_BUNDLE ($CUR_VER -> $NEXT_VER)"
+        echo "------------------------------------------------------------"
+        AGENTIC_SKILL_MODE=compiled \
+        AGENTIC_ROLE_SKILLS_DIR="$(cd "$CUR_BUNDLE" && pwd)" \
+        AGENTIC_DEV_SEED_OFFSET="$DEV_OFFSET" \
+            bash "$ROOT/scripts/run_dev_ep0.sh" "$TASK" "$GROUP_SIZE" "$TAG" "$DEV_PROFILE"
+    fi
 
     echo "------------------------------------------------------------"
     echo "[Epoch $ep/$EPOCHS] Running Physical Surrogate Verifier + Role-Factorized TF-GRPO -> $NEXT_BUNDLE"
