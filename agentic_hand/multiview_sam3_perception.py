@@ -206,6 +206,12 @@ class SAM3PerceptionClient:
         self._sam3_total_ms = 0.0
         self._last_sam3_step_index: int | None = None
         self._warned_gt_strip = False
+        # Observation-validity metadata per track (observation age, visibility, consecutive SAM3 misses)
+        self._track_meta: dict[str, dict[str, Any]] = {}
+        self._confirmed_this_call: set[str] = set()
+        self.stale_after_misses = 1
+        self.expire_after_misses = 3
+        self.stale_after_age_s = 120.0
 
     # ------------------------------------------------------------------ lifecycle & passthrough
     def check_sam3_health(self) -> dict[str, Any]:
@@ -243,6 +249,10 @@ class SAM3PerceptionClient:
     def evaluate_benchmark(self) -> dict[str, Any]:
         return self._base.evaluate_benchmark()
 
+    def get_scene_identity(self) -> dict[str, Any]:
+        fn = getattr(self._base, "get_scene_identity", None)
+        return fn() if callable(fn) else {}
+
     def reset_episode(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
         self._tracks.clear()
         self._rest_half_extents.clear()
@@ -256,6 +266,8 @@ class SAM3PerceptionClient:
         self._sam3_calls = 0
         self._sam3_total_ms = 0.0
         self._last_sam3_step_index = None
+        self._track_meta.clear()
+        self._confirmed_this_call.clear()
         return self._base.reset_episode(*args, **kwargs)
 
     def stats(self) -> dict[str, Any]:
@@ -653,6 +665,7 @@ class SAM3PerceptionClient:
                     merged["source"] = "sam3_fk_held"
                     self._tracks[oid] = merged
                 self._touched_since_cam.discard(oid)
+                self._confirmed_this_call.add(oid)
                 continue
 
             # 2. Resting (non-held) object (100% task-agnostic, zero container_id special cases)
@@ -755,11 +768,15 @@ class SAM3PerceptionClient:
                                 break
                         if has_occupant:
                             self._touched_since_cam.discard(oid)
+                            self._confirmed_this_call.add(oid)
                             continue
 
                 # (d) Arm line-of-sight occlusion guard for untouched resting objects:
                 if not touched:
                     if is_degraded or jump <= 0.012:
+                        # Detected at (or near) its previous location: presence re-confirmed, geometry kept.
+                        if jump <= 0.05:
+                            self._confirmed_this_call.add(oid)
                         continue
                 else:
                     # Touched / just-released resting object:
@@ -777,6 +794,7 @@ class SAM3PerceptionClient:
 
             self._tracks[oid] = copy.deepcopy(vis)
             self._touched_since_cam.discard(oid)
+            self._confirmed_this_call.add(oid)
             if (oid not in self._rest_half_extents) or (
                 (not touched)
                 and (not is_degraded)
@@ -785,6 +803,70 @@ class SAM3PerceptionClient:
             ):
                 self._rest_half_extents[oid] = list(vis["half_extents_w"])
                 self._clean_view_count[oid] = max(clean_views, n_views)
+
+    # ------------------------------------------------------------------ observation validity
+    def _update_track_validity(
+        self,
+        *,
+        sam3_ok: bool,
+        fk_preds: dict[str, dict[str, Any]],
+        sim_t: float,
+        step: Any,
+    ) -> None:
+        """After every SAM 3 attempt, update per-object observation age / visibility / consecutive misses."""
+        for oid in list(self._tracks.keys()):
+            meta = self._track_meta.setdefault(oid, {"consecutive_misses": 0})
+            if oid in fk_preds:
+                meta["held_fk"] = True
+                if sam3_ok and oid in self._confirmed_this_call:
+                    meta["last_measured_sim_time_s"] = sim_t
+                    meta["last_measured_step"] = step
+                    meta["consecutive_misses"] = 0
+                continue
+            meta["held_fk"] = False
+            if sam3_ok and oid in self._confirmed_this_call:
+                meta["last_measured_sim_time_s"] = sim_t
+                meta["last_measured_step"] = step
+                meta["consecutive_misses"] = 0
+                meta["last_measured_source"] = str(self._tracks[oid].get("source") or "sam3")
+            else:
+                meta["consecutive_misses"] = int(meta.get("consecutive_misses", 0)) + 1
+
+    def _annotated_tracks(self, *, fk_preds: dict[str, dict[str, Any]], sim_t: float) -> dict[str, dict[str, Any]]:
+        """Deep-copy tracks and attach observation age, visibility, current source state, and re-observe flags."""
+        out: dict[str, dict[str, Any]] = {}
+        for oid, tr in self._tracks.items():
+            o = copy.deepcopy(tr)
+            meta = self._track_meta.get(oid) or {}
+            misses = int(meta.get("consecutive_misses", 0))
+            t_meas = meta.get("last_measured_sim_time_s")
+            age_s = (sim_t - float(t_meas)) if (t_meas is not None and sim_t) else None
+            if oid in fk_preds:
+                state = "held_fk"
+            elif t_meas is None and misses == 0:
+                state = "measured"
+            elif misses >= self.expire_after_misses:
+                state = "expired"
+            elif misses >= self.stale_after_misses or (age_s is not None and age_s > self.stale_after_age_s):
+                state = "stale_hold"
+            else:
+                state = "measured"
+            o["track_state"] = state
+            o["visible_last_sam3"] = misses == 0
+            o["consecutive_misses"] = misses
+            o["obs_age_s"] = round(age_s, 2) if age_s is not None else None
+            o["last_measured_step"] = meta.get("last_measured_step")
+            o["requires_reobserve"] = state in ("stale_hold", "expired")
+            if state in ("stale_hold", "expired"):
+                o["last_measured_source"] = str(meta.get("last_measured_source") or tr.get("source") or "sam3")
+                o["source"] = "stale_hold" if state == "stale_hold" else "expired_hold"
+                o["pose_confidence"] = "low" if state == "stale_hold" else "none"
+            elif state == "held_fk":
+                o["pose_confidence"] = "fk_propagated"
+            else:
+                o["pose_confidence"] = "high" if o.get("tilt_known", True) else "position_only"
+            out[oid] = o
+        return out
 
     # ------------------------------------------------------------------ main observation hook
     def get_observation(
@@ -824,10 +906,14 @@ class SAM3PerceptionClient:
             and all_tracked_ready
         )
         need_sam3 = bool(include_cameras) and (focus_point_w is None or not all_tracked_ready) and (not same_step_cached)
+        sim_t = float(payload.get("sim_time_s") or 0.0)
         if need_sam3:
+            self._confirmed_this_call = set()
             sam3_out = self._call_sam3_server(payload, fk_preds)
             if sam3_out is not None:
                 self._merge_sam3_results(sam3_out, payload, fk_preds, active_palm_pts=active_palm_pts)
+            self._update_track_validity(sam3_ok=sam3_out is not None, fk_preds=fk_preds, sim_t=sim_t, step=cur_step)
+            if sam3_out is not None:
                 if cur_step is not None:
                     self._last_sam3_step_index = int(cur_step)
                 if self._sam3_calls <= 2:
@@ -841,8 +927,8 @@ class SAM3PerceptionClient:
                         flush=True,
                     )
 
-        # Populate payload with pure zero-GT SAM 3 + FK estimates
-        payload["scene_objects_w"] = copy.deepcopy(self._tracks)
+        # Populate payload with pure zero-GT SAM 3 + FK estimates, annotated with observation validity
+        payload["scene_objects_w"] = self._annotated_tracks(fk_preds=fk_preds, sim_t=sim_t)
         if self.primary_obj_id in self._tracks:
             prim = self._tracks[self.primary_obj_id]
             payload["detected_object_bbox_w"] = {

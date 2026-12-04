@@ -33,6 +33,7 @@ from .bimanual_primitives import (
     BimanualPrimitives,
     _articulation_joint_rad,
     _finger_forces,
+    _flat_open_hand_deg,
     _is_open_hand_self_collision_only,
     _is_thumb_self_collision_only,
     _lock_preload_deg,
@@ -687,6 +688,8 @@ class BimanualHarness:
         self._long_axis_idx: dict[str, int] = {}
         self._is_elongated: dict[str, bool] = {}
         self._is_horizontal: dict[str, bool] = {}
+        # Unified release state machine: contact NOT confirmed released after an abort/release/retract attempt.
+        self._unresolved_contact: dict[str, str | None] = {"left": None, "right": None}
 
     def _clear_arm(self, arm: str) -> None:
         self._held_obj[arm] = None
@@ -737,6 +740,7 @@ class BimanualHarness:
 
     def _sync_held_state(self, obs: HardwareObservation) -> None:
         """Clear held tracker if an arm has detached (zero external contact, open-hand self-collision, or >14 cm physical gap)."""
+        self._resolve_unresolved_contacts(obs)
         for arm in ("left", "right"):
             held_oid = self._held_obj[arm]
             if held_oid is None:
@@ -777,6 +781,41 @@ class BimanualHarness:
                     pass
             self._sync_wrist_offset(obs, arm)
 
+    def _mark_unresolved_contact(self, arm: str, obj_id: str | None) -> None:
+        """Record that `arm` may still be engaged with `obj_id` (release not confirmed by tactile/posture evidence)."""
+        if not hasattr(self, "_unresolved_contact"):
+            self._unresolved_contact = {"left": None, "right": None}
+        if arm in ("left", "right"):
+            self._unresolved_contact[arm] = obj_id or self._held_obj.get(arm) or "unknown_object"
+
+    def _resolve_unresolved_contacts(self, obs: HardwareObservation) -> None:
+        """Clear unresolved-contact flags ONLY when observable evidence proves detachment."""
+        if not hasattr(self, "_unresolved_contact"):
+            self._unresolved_contact = {"left": None, "right": None}
+        for arm in ("left", "right"):
+            oid = self._unresolved_contact.get(arm)
+            if oid is None:
+                continue
+            if not self._has_active_object_contact(obs, arm, min_sum_n=0.25):
+                self._unresolved_contact[arm] = None
+                continue
+            if self._palm_separated_from_object(obs, arm, oid):
+                self._unresolved_contact[arm] = None
+
+    def _palm_separated_from_object(self, obs: HardwareObservation, arm: str, oid: str | None, gap_m: float = 0.14) -> bool:
+        """Zero-GT physical separation check: palm grasp point > `gap_m` beyond the live perceived object bbox."""
+        oi = (obs.scene_objects_w or {}).get(oid) if oid else None
+        if not (isinstance(oi, dict) and oi.get("center_w") and getattr(self, "bp", None) is not None):
+            return False
+        try:
+            gp = self.bp.grasp_point_w(obs, arm)
+            oc = oi["center_w"]
+            he = oi.get("half_extents_w") or [0.05, 0.05, 0.05]
+            dist_m = math.sqrt(sum((float(gp[i]) - float(oc[i])) ** 2 for i in range(3)))
+            return dist_m - max(float(he[0]), float(he[1]), float(he[2])) > float(gap_m)
+        except Exception:
+            return False
+
     def _verify_plan_safety(self, obs: HardwareObservation, args: dict[str, Any]) -> tuple[bool, list[str]]:
         """Generic physical & workspace precondition gate on Planner's dispatch (zero oracle checks)."""
         errors: list[str] = []
@@ -784,6 +823,18 @@ class BimanualHarness:
         arm = str(args.get("arm", "right"))
         obj_id = str(args.get("object_id") or "")
         cont_id = str(args.get("target_container_id") or "")
+
+        unresolved = getattr(self, "_unresolved_contact", {}) or {}
+        arms_in_cmd = ("left", "right") if arm == "both" else (arm,)
+        for a in arms_in_cmd:
+            u_oid = unresolved.get(a)
+            if u_oid is not None and action != "release_and_retract" and not (
+                action == "place_object" and self._held_obj.get(a) is not None
+            ):
+                errors.append(
+                    f"{a} hand release of `{u_oid}` is UNCONFIRMED (tactile/posture evidence still shows possible engagement); "
+                    f"call `release_and_retract(arm='{a}')` first instead of `{action}`."
+                )
 
         if action in ("open_door", "close_door"):
             if arm not in ("left", "right"):
@@ -808,6 +859,13 @@ class BimanualHarness:
                 )
             if not obj_id or obj_id not in obs.scene_objects_w:
                 errors.append(f"`grasp_object` requires a valid `object_id` (got {obj_id!r}).")
+            elif str((obs.scene_objects_w.get(obj_id) or {}).get("track_state") or "") == "expired":
+                tr_e = obs.scene_objects_w.get(obj_id) or {}
+                errors.append(
+                    f"`{obj_id}` has NOT been visually re-detected for {int(tr_e.get('consecutive_misses') or 0)} consecutive "
+                    "SAM3 observations (track EXPIRED); its last position is not reliable for a metric grasp. "
+                    "Work on another visible object, or move the occluding arm away so it can be re-observed."
+                )
 
         elif action in ("reorient_held", "move_held"):
             if arm not in ("left", "right"):
@@ -1528,6 +1586,13 @@ class BimanualHarness:
                 self._wrist_cmd_offset[arm] = list(self._wrist_offset[arm])
             else:
                 self._clear_arm(arm)
+                abort_conf = g.get("abort_release_confirmed")
+                if abort_conf is None and isinstance(g.get("probe_summary"), dict):
+                    abort_conf = g["probe_summary"].get("abort_release_confirmed")
+                if abort_conf is False:
+                    self._mark_unresolved_contact(arm, obj_id)
+                    info["abort_release_confirmed"] = False
+                    info["contact_unresolved"] = True
             info["affordance"] = aff
             info["rim_angle_deg"] = g.get("rim_angle_deg")
             info["ik_desc_err_cm"] = g.get("ik_desc_err_cm")
@@ -1814,11 +1879,16 @@ class BimanualHarness:
                 ws_z_bounds=self.ws_z,
             )
             rel_diag = dict(getattr(self.bp, "last_release_info", {}) or {})
-            rel_confirmed = bool(rel_diag.get("release_confirmed", True))
+            rel_confirmed = bool(rel_diag.get("release_confirmed", False))
             if rel_confirmed:
                 self._clear_arm(arm)
+                if hasattr(self, "_unresolved_contact"):
+                    self._unresolved_contact[arm] = None
             else:
+                prev_held = self._held_obj.get(arm)
                 self._sync_held_state(obs)
+                if self._has_active_object_contact(obs, arm, min_sum_n=0.25):
+                    self._mark_unresolved_contact(arm, prev_held or (getattr(self, "_unresolved_contact", {}) or {}).get(arm))
             info["release_confirmed"] = rel_confirmed
             if rel_diag:
                 info["release_diag"] = rel_diag
@@ -1827,15 +1897,44 @@ class BimanualHarness:
 
         # ----------------------------------------------------- 6. retract_arm
         else:
-            if arm == "both":
-                obs = self.bp.retract_arm(obs, "left", hold_grip=False)
-                obs = self.bp.retract_arm(obs, "right", hold_grip=False, settle_s=0.6)
-                self._clear_arm("left")
-                self._clear_arm("right")
-            else:
-                obs = self.bp.retract_arm(obs, arm, hold_grip=False, settle_s=0.4)
-                self._clear_arm(arm)
-            info["retracted"] = arm
+            # Unified release state machine: an arm that may still hold/touch an object must PROVE release
+            # (tactile + measured open posture) BEFORE sweeping away; never blindly clear the held tracker.
+            arms_r = ["left", "right"] if arm == "both" else [arm]
+            retract_ok: list[str] = []
+            blocked: dict[str, Any] = {}
+            unresolved = getattr(self, "_unresolved_contact", {}) or {}
+            for a in arms_r:
+                engaged = (
+                    self._held_obj.get(a) is not None
+                    or unresolved.get(a) is not None
+                    or self._has_active_object_contact(obs, a, min_sum_n=0.35)
+                )
+                if engaged:
+                    obs, rel_ok_a, rel_diag_a = self.bp._confirmed_open_release(
+                        obs, a, primary_open_deg=_flat_open_hand_deg(a, opp_deg=5.0), release_force_n=0.5,
+                        primary_duration_s=0.35, max_retries=2,
+                    )
+                    if not rel_ok_a:
+                        self._mark_unresolved_contact(a, self._held_obj.get(a) or unresolved.get(a))
+                        blocked[a] = rel_diag_a
+                        continue
+                retract_ok.append(a)
+            for idx, a in enumerate(retract_ok):
+                last = idx == len(retract_ok) - 1
+                obs = self.bp.retract_arm(obs, a, hold_grip=False, settle_s=(0.6 if arm == "both" and last else 0.4))
+            if retract_ok:
+                obs = HardwareObservation.from_wire(self.client.get_observation(include_cameras=False))
+                prev_held = {a: self._held_obj.get(a) for a in retract_ok}
+                self._sync_held_state(obs)
+                still = {a: prev_held[a] for a in retract_ok if self._held_obj.get(a) is not None}
+                if still:
+                    info["contact_still_active"] = True
+                    info["held_after_retract"] = still
+            info["retracted"] = retract_ok if arm == "both" else (arm if retract_ok else None)
+            if blocked:
+                info["retract_blocked_release_unconfirmed"] = sorted(blocked)
+                info["release_diag"] = blocked
+                info["contact_unresolved"] = True
 
         obs = HardwareObservation.from_wire(self.client.get_observation(include_cameras=True))
         return obs, info
@@ -1913,6 +2012,19 @@ class BimanualHarness:
                 else:
                     parts.append(f"horiz_r≈{r_cm:.1f}cm (x[{oc[0]*100-r_cm:.1f}, {oc[0]*100+r_cm:.1f}], y[{oc[1]*100-r_cm:.1f}, {oc[1]*100+r_cm:.1f}])")
                 parts.append(tilt_s)
+                if oi.get("tilt_known") is False and not is_held:
+                    parts.append(
+                        f"tilt_evidence=UNKNOWN (assumed upright; {oi.get('pose_evidence') or 'unsupported_shape_assumption'}) "
+                        "-> do not trust tilt=0; re-observe from a clearer view before tilt-sensitive actions"
+                    )
+                t_state = str(oi.get("track_state") or "")
+                if t_state in ("stale_hold", "expired"):
+                    age_s = oi.get("obs_age_s")
+                    age_txt = f"{float(age_s):.0f}s" if age_s is not None else "unknown"
+                    parts.append(
+                        f"TRACK={t_state.upper()} (NOT re-detected for {int(oi.get('consecutive_misses') or 0)} SAM3 call(s), "
+                        f"last measured {age_txt} ago; position is a HELD-OVER ESTIMATE, may have moved/fallen/been occluded)"
+                    )
                 if abs(dh_cm) >= 0.5 or is_held:
                     parts.append(f"dh_above_rest={dh_cm:+.1f}cm (rest_z={rest_z*100:.1f}cm)")
                 if cont_center is not None and oid != self.container_id:
@@ -1956,6 +2068,12 @@ class BimanualHarness:
                 f"  - {arm_n.upper()} hand: gp=({gp_a[0]*100:+.1f}, {gp_a[1]*100:+.1f}, {gp_a[2]*100:.1f}) cm{extra}\n"
                 f"    forces(N)={f_a} (engaged>=0.3N: {eng_a}, full_contact={'YES' if full_a else 'NO'})"
             )
+            u_oid = (getattr(self, "_unresolved_contact", {}) or {}).get(arm_n)
+            if u_oid is not None:
+                warnings_list.append(
+                    f"[RELEASE UNCONFIRMED] {arm_n} hand may still be engaged with `{u_oid}` (tactile/posture release not proven). "
+                    f"Only `release_and_retract(arm='{arm_n}')` is allowed for this arm until release is confirmed."
+                )
 
         last_info = trace[-1]["info"] if trace else {}
         if (
@@ -2540,7 +2658,10 @@ class BimanualHarness:
                     "status": st_after,
                 }
             )
-            if st_after.get("official_success"):
+            # Benchmark-protocol early stop (disclosed in run metadata). Disable with
+            # tasks.<task>.official_success_early_stop=false or AGENTIC_NO_OFFICIAL_EARLY_STOP=1 so the episode
+            # terminates only on the agent's own observable completion / round budget.
+            if st_after.get("official_success") and bool(self.task_cfg.get("official_success_early_stop", True)):
                 if self._held_obj.get("left") is None and self._held_obj.get("right") is None:
                     success = True
                     termination = "official_success"

@@ -13,6 +13,10 @@ TOTAL_GPUS="${4:-6}"
 PROFILE="${5:-full}"
 GPU_OFFSET="${AGENTIC_GPU_OFFSET:-0}"
 GEN_SPLIT="${AGENTIC_GENERALIZATION_SPLIT:-seen}"
+if [[ "$GEN_SPLIT" != "seen" ]]; then
+    echo "ERROR: dev evolution rollouts must use the server-side seen split (got AGENTIC_GENERALIZATION_SPLIT=$GEN_SPLIT). unseen is reserved for held-out test." >&2
+    exit 1
+fi
 PERCEPTION_MODE="${AGENTIC_PERCEPTION_MODE:-sam3_multiview}"
 TACTILE_MODE="${AGENTIC_TACTILE_MODE:-unfiltered_net}"
 DEV_SEED_OFFSET="${AGENTIC_DEV_SEED_OFFSET:-0}"

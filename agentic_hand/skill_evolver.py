@@ -34,6 +34,7 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import re
 import shutil
+import statistics
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -196,21 +197,41 @@ def validate_dev_only_rollouts(
                         eval_split = es
                     if es == "test":
                         violations.append(f"{td_res}: config_snapshot.json marks eval_split='test' (held-out test rollout)")
+                    srv_id = snap.get("server_scene_identity") if isinstance(snap.get("server_scene_identity"), dict) else {}
                     gen_split = str(
-                        snap.get("generalization_split")
+                        srv_id.get("generalization_split")
+                        or snap.get("generalization_split")
                         or (snap.get("config") or {}).get("_generalization_split")
                         or ""
                     ).strip().lower()
                     if gen_split == "unseen":
-                        violations.append(f"{td_res}: config_snapshot.json marks generalization_split='unseen' (held-out test split)")
+                        violations.append(
+                            f"{td_res}: config_snapshot.json/server_scene_identity marks generalization_split='unseen' (held-out test split)"
+                        )
                     prof = str(
-                        snap.get("generalization_profile")
+                        srv_id.get("generalization_profile")
+                        or snap.get("generalization_profile")
                         or (snap.get("config") or {}).get("_generalization_profile")
                         or ""
                     ).strip().lower()
                     if prof in ("spat", "vis", "full", "cov_only", "inv_only", "inv_cov") and eval_split != "dev" and not has_dev_prefix:
                         violations.append(f"{td_res}: non-dev generalization_profile={prof!r} in config_snapshot.json")
                 break
+
+        run_id_p = td_res / "run_identity.json"
+        if run_id_p.is_file():
+            try:
+                rid = json.loads(run_id_p.read_text(encoding="utf-8"))
+            except Exception:
+                rid = {}
+            if isinstance(rid, dict):
+                rid_es = str(rid.get("eval_split") or "").strip().lower()
+                if rid_es == "test":
+                    violations.append(f"{td_res}: run_identity.json marks eval_split='test'")
+                rid_srv = rid.get("server_scene_identity") if isinstance(rid.get("server_scene_identity"), dict) else {}
+                rid_gs = str(rid_srv.get("generalization_split") or "").strip().lower()
+                if rid_gs == "unseen":
+                    violations.append(f"{td_res}: run_identity.json server_scene_identity marks generalization_split='unseen'")
 
         for aname in ancestors:
             if _HELD_OUT_DIR_RE.search(aname):
@@ -717,6 +738,492 @@ def _extract_container_geometry_lines(rollout: SanitizedRollout) -> list[str]:
     return out[:3]
 
 
+_CONTAINER_POS_RE = re.compile(
+    r"pos=\(\s*([+-]?\d+(?:\.\d+)?)\s*,\s*([+-]?\d+(?:\.\d+)?)\s*,\s*([+-]?\d+(?:\.\d+)?)\s*\)\s*cm"
+)
+_CONTAINER_XSPAN_RE = re.compile(r"x_span=\[\s*([+-]?\d+(?:\.\d+)?)\s*,\s*([+-]?\d+(?:\.\d+)?)\s*\]")
+_CONTAINER_YSPAN_RE = re.compile(r"y_span=\[\s*([+-]?\d+(?:\.\d+)?)\s*,\s*([+-]?\d+(?:\.\d+)?)\s*\]")
+_TILT_DEG_RE = re.compile(r"tilt=(\d+(?:\.\d+)?)deg")
+
+
+def _parse_primary_container_bounds(rollout: SanitizedRollout) -> dict[str, float] | None:
+    """Dynamically parse live `[CONTAINER]` center & XY span from raw observable status_summary (task-agnostic)."""
+    for ln in _extract_container_geometry_lines(rollout):
+        mp = _CONTAINER_POS_RE.search(ln)
+        if not mp:
+            continue
+        cx, cy, cz = float(mp.group(1)), float(mp.group(2)), float(mp.group(3))
+        mx = _CONTAINER_XSPAN_RE.search(ln)
+        my = _CONTAINER_YSPAN_RE.search(ln)
+        x_min, x_max = (float(mx.group(1)), float(mx.group(2))) if mx else (cx - 15.0, cx + 15.0)
+        y_min, y_max = (float(my.group(1)), float(my.group(2))) if my else (cy - 12.0, cy + 12.0)
+        return {
+            "cx": cx,
+            "cy": cy,
+            "cz": cz,
+            "x_min": x_min,
+            "x_max": x_max,
+            "y_min": y_min,
+            "y_max": y_max,
+        }
+    return None
+
+
+def _select_stratified_contrast_subset(
+    rollouts: list[SanitizedRollout],
+    max_contrast_rollouts: int = 12,
+) -> list[SanitizedRollout]:
+    """Select a balanced stratified subset (up to `max_contrast_rollouts`) from a large dev replay pool.
+
+    Preserves 100% of rollouts when `len(rollouts) <= max_contrast_rollouts`.
+    When `len(rollouts) > max_contrast_rollouts`, balances up to half true winners (most efficient / recent)
+    against the most recent & diverse losers so CTDE and GRPO contrast TRUE wins against active failures
+    without blowing up context tokens or VLM verifier cost.
+    """
+    cap = max(2, int(max_contrast_rollouts))
+    if len(rollouts) <= cap:
+        return list(rollouts)
+
+    indexed = list(enumerate(rollouts))
+    true_wins = [(idx, r) for idx, r in indexed if r.opaque_success is True]
+    non_wins = [(idx, r) for idx, r in indexed if r.opaque_success is not True]
+
+    if true_wins and non_wins:
+        w_quota = min(len(true_wins), max(1, cap // 2))
+        # Prefer shorter clean wins, breaking ties toward more recent dev batches
+        true_wins_sorted = sorted(true_wins, key=lambda pair: (pair[1].rounds, -pair[0]))
+        sel_w = true_wins_sorted[:w_quota]
+        l_quota = cap - len(sel_w)
+        # Prefer the most recent losers first (latest dev failures directly contrasted vs true wins)
+        non_wins_recent = sorted(non_wins, key=lambda pair: -pair[0])
+        sel_l = non_wins_recent[:l_quota]
+        chosen = sorted(sel_w + sel_l, key=lambda pair: pair[0])
+        return [r for _, r in chosen]
+
+    # Single-class pool: keep the most recent `cap` rollouts
+    return [r for _, r in indexed[-cap:]]
+
+
+def build_group_strategy_contrast_summary(
+    rollouts: list[SanitizedRollout],
+) -> dict[str, str]:
+    """Compute strictly task-agnostic, oracle-free, role-privacy-preserving statistical contrast tables
+    across the FULL dev replay pool (`N` rollouts).
+
+    Returns four scoped markdown summaries:
+      - `planner`: container-relative placement order (`near->far` vs `far->near` vs `off_container`),
+        observable hand-sweep offset (`actual_hand_xy - target_xy`), disturbance rates, and tilt/reorient audit.
+        ZERO raw finger tactile forces!
+      - `thumb`: 3-channel thumb first-attempt lift rate by object and descent-IK / rim telemetry.
+        ZERO four-finger I/M/R/L forces!
+      - `four_fingers`: 12-channel four-finger healthy tactile prevalence in successful lifts (G+ anti-false-veto
+        guard preventing hallucinated vetoes on healthy ulnar-biased or 2-finger retention). ZERO thumb force!
+      - `ctde`: combined offline centralized statistical summary for the CTDE Joint Critic ONLY.
+    """
+    n_tot = len(rollouts)
+    if n_tot == 0:
+        return {"planner": "", "thumb": "", "four_fingers": "", "ctde": ""}
+
+    has_opaque = any(r.opaque_success is not None for r in rollouts)
+    n_wins = sum(1 for r in rollouts if r.opaque_success is True)
+
+    # ---- A. Planner Macro-Strategy & Hand-Sweep Statistics (Zero tactile forces!) ----
+    per_arm_seq: dict[str, dict[str, dict[str, int]]] = {}  # arm -> pattern -> stats
+    joint_order_stats: dict[str, dict[str, int]] = {}
+    hand_offsets: dict[str, tuple[list[float], list[float]]] = {}  # arm -> (dxs, dys)
+    reorient_noops: list[tuple[str, float]] = []
+    reorient_effective: list[tuple[str, float, float]] = []
+    tilt_bucket_place: dict[str, dict[str, list[int]]] = {}  # obj -> bucket -> [clean, tot]
+
+    # ---- B. Thumb-Private Statistics (Zero 4F forces!) ----
+    thumb_first_grasp: dict[str, list[int]] = {}  # obj -> [ok, tot]
+    thumb_ikd_slip: dict[str, dict[str, list[int]]] = {}  # obj -> "<2cm"|">=2cm" -> [ok, tot]
+    # Task-agnostic wrist-yaw (`rim_angle_deg`) vs `ik_desc_err_cm` & lift rate across ALL grasp attempts
+    thumb_rim_ikd: dict[str, dict[str, dict[str, Any]]] = {}  # obj -> rim_band -> counters
+
+    # ---- C. Four-Finger-Private Healthy Lift Prevalence (Zero Thumb force!) ----
+    # Tracks contact signatures observed on SUCCESSFUL lifted grasps (preferring true winners when available)
+    ff_healthy_lifts: dict[str, dict[str, int]] = {}  # obj -> counters
+    use_wins_only_for_ff = n_wins > 0
+
+    for ro in rollouts:
+        is_win = bool(ro.opaque_success is True)
+        cbounds = _parse_primary_container_bounds(ro)
+        obs_rounds = ro.observable_rounds
+
+        arm_first_slots: dict[str, list[tuple[str, str, int, int]]] = {}  # arm -> [(obj, slot, collat, topple)]
+        arm_seen_objs: dict[str, set[str]] = {}
+        seen_first_grasp: set[str] = set()
+        last_tilt_by_obj: dict[str, float] = {}
+
+        for r_idx, rd in enumerate(obs_rounds):
+            arm = str(rd.get("arm") or "")
+            act = str(rd.get("action") or "")
+            oid = str(rd.get("object_id") or "")
+            info = rd.get("info") or {}
+            args = rd.get("args") or {}
+            neg = rd.get("negotiation") or {}
+            fp = neg.get("fine_params") or {}
+            f_map = (rd.get("left_forces") if arm == "left" else rd.get("right_forces")) or {}
+
+            nxt_summary = (
+                str(obs_rounds[r_idx + 1].get("status_summary") or "")
+                if r_idx + 1 < len(obs_rounds)
+                else str(ro.final_status_summary or "")
+            )
+            dists = detect_step_observable_disturbances(
+                str(rd.get("status_summary") or ""),
+                nxt_summary,
+                target_oid=oid,
+                action=act,
+            )
+            n_collat = sum(1 for d in dists if d.get("kind") == "collateral_disturbed")
+            n_topple = sum(1 for d in dists if d.get("kind") == "post_release_toppled")
+
+            if act == "grasp_object" and oid:
+                held_ok = bool(info.get("held_ok"))
+                ts = str(info.get("tilt_after") or "")
+                tm = _TILT_DEG_RE.search(ts)
+                if held_ok and tm:
+                    last_tilt_by_obj[oid] = float(tm.group(1))
+
+                if oid not in seen_first_grasp:
+                    seen_first_grasp.add(oid)
+                    st = thumb_first_grasp.setdefault(oid, [0, 0])
+                    st[1] += 1
+                    if held_ok:
+                        st[0] += 1
+                    ikd = info.get("ik_desc_err_cm")
+                    if ikd is not None:
+                        try:
+                            bkt = "<2.0cm" if float(ikd) < 2.0 else ">=2.0cm"
+                            ist = thumb_ikd_slip.setdefault(oid, {}).setdefault(bkt, [0, 0])
+                            ist[1] += 1
+                            if held_ok:
+                                ist[0] += 1
+                        except (TypeError, ValueError):
+                            pass
+
+                # Task-agnostic wrist-yaw (`rim_angle_deg`) vs descent IK error & lift rate (all attempts)
+                rim_raw = fp.get("rim_angle_deg", args.get("rim_angle_deg"))
+                if rim_raw is not None:
+                    try:
+                        rv = float(rim_raw)
+                        if rv <= -10.0:
+                            rbkt = "rim<=-10deg"
+                        elif rv >= 10.0:
+                            rbkt = "rim>=+10deg"
+                        else:
+                            rbkt = "-10<rim<+10deg"
+                        rst = thumb_rim_ikd.setdefault(oid, {}).setdefault(
+                            rbkt, {"ok": 0, "tot": 0, "ikd": [], "hi_ok": 0, "hi_tot": 0}
+                        )
+                        rst["tot"] += 1
+                        if held_ok:
+                            rst["ok"] += 1
+                        ikd_all = info.get("ik_desc_err_cm")
+                        if ikd_all is not None:
+                            ikdv = float(ikd_all)
+                            rst["ikd"].append(ikdv)
+                            if ikdv >= 2.0:
+                                rst["hi_tot"] += 1
+                                if held_ok:
+                                    rst["hi_ok"] += 1
+                    except (TypeError, ValueError):
+                        pass
+
+                # Four-Finger healthy lifted grasp signature audit (strictly 4F channels only!)
+                if held_ok and (is_win or not use_wins_only_for_ff):
+                    ff_vals = {fn: float(f_map.get(fn, 0.0) or 0.0) for fn in FOUR_FINGER_NAMES}
+                    engaged_cnt = sum(1 for v in ff_vals.values() if v >= 0.30)
+                    rad_sum = ff_vals["index"] + ff_vals["middle"]
+                    uln_sum = ff_vals["ring"] + ff_vals["little"]
+                    zero_primary = (ff_vals["index"] < 0.30) or (ff_vals["middle"] < 0.30)
+                    ulnar_only = (rad_sum < 0.30) and (uln_sum >= 0.30)
+                    ulnar_dom = uln_sum > rad_sum
+                    hc = ff_healthy_lifts.setdefault(
+                        oid,
+                        {"tot": 0, "eng_le2": 0, "zero_primary": 0, "ulnar_only": 0, "ulnar_dom": 0},
+                    )
+                    hc["tot"] += 1
+                    if engaged_cnt <= 2:
+                        hc["eng_le2"] += 1
+                    if zero_primary:
+                        hc["zero_primary"] += 1
+                    if ulnar_only:
+                        hc["ulnar_only"] += 1
+                    if ulnar_dom:
+                        hc["ulnar_dom"] += 1
+
+            elif act == "reorient_held" and oid:
+                tb_s = str(info.get("tilt_before") or "")
+                ta_s = str(info.get("tilt_after") or "")
+                mb, ma = _TILT_DEG_RE.search(tb_s), _TILT_DEG_RE.search(ta_s)
+                if ma:
+                    last_tilt_by_obj[oid] = float(ma.group(1))
+                if mb and ma:
+                    tb_v, ta_v = float(mb.group(1)), float(ma.group(1))
+                    if abs(tb_v - ta_v) < 1.0:
+                        reorient_noops.append((oid, tb_v))
+                    else:
+                        reorient_effective.append((oid, tb_v, ta_v))
+
+            elif act == "place_object" and oid:
+                txy = info.get("target_xy_cm")
+                if not (isinstance(txy, (list, tuple)) and len(txy) >= 2):
+                    tx_a, ty_a = args.get("target_x_cm"), args.get("target_y_cm")
+                    txy = [tx_a, ty_a] if (tx_a is not None and ty_a is not None) else None
+                ah = info.get("actual_hand_xy_cm")
+                if (
+                    isinstance(txy, (list, tuple))
+                    and len(txy) >= 2
+                    and isinstance(ah, (list, tuple))
+                    and len(ah) >= 2
+                ):
+                    try:
+                        dx_h = float(ah[0]) - float(txy[0])
+                        dy_h = float(ah[1]) - float(txy[1])
+                        if abs(dx_h) < 15.0 and abs(dy_h) < 15.0:
+                            dxs, dys = hand_offsets.setdefault(arm, ([], []))
+                            dxs.append(dx_h)
+                            dys.append(dy_h)
+                    except (TypeError, ValueError):
+                        pass
+
+                # Tilt-band placement outcome tracking
+                if oid in last_tilt_by_obj and info.get("released"):
+                    tv = last_tilt_by_obj[oid]
+                    tbkt = "<=15deg" if tv <= 15.0 else ("15-22deg" if tv <= 22.0 else ">22deg")
+                    tst = tilt_bucket_place.setdefault(oid, {}).setdefault(tbkt, [0, 0])
+                    tst[1] += 1
+                    if n_topple == 0:
+                        tst[0] += 1
+
+                # Container-relative slot classification (100% dynamic from [CONTAINER] bounds!)
+                if cbounds is not None and isinstance(txy, (list, tuple)) and len(txy) >= 2:
+                    try:
+                        tx, ty = float(txy[0]), float(txy[1])
+                    except (TypeError, ValueError):
+                        tx, ty = None, None
+                    if tx is not None and ty is not None:
+                        seen_set = arm_seen_objs.setdefault(arm, set())
+                        if oid not in seen_set:
+                            seen_set.add(oid)
+                            outside = (
+                                tx < cbounds["x_min"] - 2.0
+                                or tx > cbounds["x_max"] + 2.0
+                                or ty < cbounds["y_min"] - 2.0
+                                or ty > cbounds["y_max"] + 2.0
+                            )
+                            if outside:
+                                slot = "off_container"
+                            elif ty < cbounds["cy"]:
+                                slot = "near"
+                            else:
+                                slot = "far"
+                            arm_first_slots.setdefault(arm, []).append((oid, slot, n_collat, n_topple))
+
+        # Aggregate per-arm sequence stats for this rollout
+        multi_slot_arms: dict[str, str] = {}
+        for arm, seq in arm_first_slots.items():
+            if len(seq) >= 2:
+                pat = " -> ".join(s for _, s, _, _ in seq[:2])
+                multi_slot_arms[arm] = pat
+                st = per_arm_seq.setdefault(arm, {}).setdefault(
+                    pat, {"tot": 0, "wins": 0, "collat": 0, "topple": 0, "clean": 0}
+                )
+                st["tot"] += 1
+                if is_win:
+                    st["wins"] += 1
+                c_sum = sum(c for _, _, c, _ in seq[:2])
+                t_sum = sum(t for _, _, _, t in seq[:2])
+                if c_sum > 0:
+                    st["collat"] += 1
+                if t_sum > 0:
+                    st["topple"] += 1
+                if c_sum == 0 and t_sum == 0 and all(s != "off_container" for _, s, _, _ in seq[:2]):
+                    st["clean"] += 1
+
+        if len(multi_slot_arms) >= 2:
+            if all(pat == "near -> far" for pat in multi_slot_arms.values()):
+                jkey = "ALL_ARMS_NEAR_TO_FAR (near -> far on every multi-item arm)"
+            elif any("off_container" in pat for pat in multi_slot_arms.values()):
+                jkey = "ANY_ARM_OFF_CONTAINER_STAGING"
+            else:
+                jkey = "ANY_ARM_FAR_FIRST_OR_SAME_ROW (violates near -> far)"
+            jst = joint_order_stats.setdefault(jkey, {"tot": 0, "wins": 0, "collat": 0})
+            jst["tot"] += 1
+            if is_win:
+                jst["wins"] += 1
+            if any(c > 0 for seq in arm_first_slots.values() for _, _, c, _ in seq[:2]):
+                jst["collat"] += 1
+
+    # ---- Format Planner Macro-Strategy Table ----
+    p_lines: list[str] = [
+        f"【Task-Agnostic Empirical Macro-Strategy & Disturbance Contrast (Full Dev Pool N={n_tot}, true_wins={n_wins}/{n_tot if has_opaque else '?'})】"
+    ]
+    if hand_offsets:
+        ho_bits: list[str] = []
+        for arm in sorted(hand_offsets):
+            dxs, dys = hand_offsets[arm]
+            if dxs and dys:
+                ho_bits.append(
+                    f"{arm}_arm median (actual_hand - target_obj) = "
+                    f"(dx={statistics.median(dxs):+.1f}cm, dy={statistics.median(dys):+.1f}cm, n={len(dys)})"
+                )
+        if ho_bits:
+            p_lines.append("Observable Hand-Sweep Geometry: " + " | ".join(ho_bits))
+            p_lines.append(
+                "  -> Note: positive dy means the hand/forearm extends into +Y (farther/rear side) behind the held object; "
+                "placing `far` first and `near` second sweeps the palm/forearm across the already-placed `far` occupant!"
+            )
+
+    if joint_order_stats:
+        p_lines.append("Joint Multi-Arm Container Placement Order vs Full-Episode Outcome:")
+        for jkey, st in sorted(joint_order_stats.items(), key=lambda kv: (-kv[1]["wins"] / max(kv[1]["tot"], 1), -kv[1]["tot"])):
+            wr = 100.0 * st["wins"] / max(st["tot"], 1)
+            cr = 100.0 * st["collat"] / max(st["tot"], 1)
+            p_lines.append(
+                f"  - {jkey}: wins={st['wins']}/{st['tot']} ({wr:.1f}%), collateral_knock_episodes={st['collat']}/{st['tot']} ({cr:.1f}%)"
+            )
+
+    if per_arm_seq:
+        p_lines.append("Per-Arm Container-Relative Placement Sequence (`near` = y < container_cy, `far` = y >= container_cy):")
+        for arm in sorted(per_arm_seq):
+            for pat, st in sorted(per_arm_seq[arm].items(), key=lambda kv: -kv[1]["tot"]):
+                cl_r = 100.0 * st["clean"] / max(st["tot"], 1)
+                w_r = 100.0 * st["wins"] / max(st["tot"], 1)
+                p_lines.append(
+                    f"  - {arm:5s} `{pat}`: n={st['tot']}, clean_no_disturb={st['clean']}/{st['tot']} ({cl_r:.0f}%), "
+                    f"collat_knocks={st['collat']}, topples={st['topple']}, ep_wins={st['wins']}/{st['tot']} ({w_r:.0f}%)"
+                )
+
+    if reorient_noops or reorient_effective:
+        p_lines.append("Observable `reorient_held` Eligibility & Tilt-Band Audit (PREVENT DEAD-ZONE THRESHOLDS!):")
+        if reorient_noops:
+            no_tilts = [round(t, 1) for _, t in reorient_noops]
+            p_lines.append(
+                f"  - No-op `reorient_held` calls (|delta_tilt|<1deg): count={len(reorient_noops)}, "
+                f"tilt_before range=[{min(no_tilts)}, {max(no_tilts)}]deg "
+                "(DO NOT forbid placement below the threshold where `reorient_held` is a no-op!)"
+            )
+        if reorient_effective:
+            eff_tilts = [round(tb, 1) for _, tb, _ in reorient_effective]
+            eff_after = [round(ta, 1) for _, _, ta in reorient_effective]
+            p_lines.append(
+                f"  - Effective `reorient_held` calls: count={len(reorient_effective)}, "
+                f"tilt_before=[{min(eff_tilts)}, {max(eff_tilts)}]deg -> tilt_after=[{min(eff_after)}, {max(eff_after)}]deg"
+            )
+    if tilt_bucket_place:
+        tb_rows = []
+        for oid in sorted(tilt_bucket_place):
+            bkts = tilt_bucket_place[oid]
+            if "15-22deg" in bkts or ">22deg" in bkts:
+                b_str = ", ".join(
+                    f"{bk}: no_topple={v[0]}/{v[1]}" for bk, v in sorted(bkts.items())
+                )
+                tb_rows.append(f"  - {oid}: {b_str}")
+        if tb_rows:
+            p_lines.append("Placement Topple-Free Rate by Pre-Place Held Tilt:")
+            p_lines.extend(tb_rows)
+
+    frozen_planner_rules: list[str] = []
+    if per_arm_seq:
+        for arm in sorted(per_arm_seq):
+            for pat, st in sorted(per_arm_seq[arm].items(), key=lambda kv: -kv[1]["tot"]):
+                if st["tot"] >= 6 and (st["clean"] / max(st["tot"], 1)) >= 0.80:
+                    frozen_planner_rules.append(
+                        f"{arm} `{pat}` (clean={st['clean']}/{st['tot']})"
+                    )
+    if frozen_planner_rules:
+        p_lines.append(
+            "EMPIRICAL FREEZE LIST (COPY VERBATIM — DO NOT EDIT OR APPEND CAVEATS): "
+            + ", ".join(frozen_planner_rules)
+        )
+
+    planner_txt = "\n".join(p_lines) + "\n" if len(p_lines) > 1 else ""
+
+    # ---- Format Thumb-Private Empirical Table ----
+    t_lines: list[str] = [
+        f"【Thumb-Private Empirical First-Attempt Grasp Contrast (Full Dev Pool N={n_tot}, 3-channel Thumb scope ONLY)】"
+    ]
+    frozen_objs: list[str] = []
+    bottleneck_objs: list[str] = []
+    for oid in sorted(thumb_first_grasp):
+        ok, tot = thumb_first_grasp[oid]
+        rate = ok / max(tot, 1)
+        if tot >= 8 and rate >= 0.85:
+            status_tag = "[FROZEN — COPY VERBATIM, DO NOT EDIT]"
+            frozen_objs.append(f"{oid} ({ok}/{tot}={100.0 * rate:.0f}%)")
+        else:
+            status_tag = "[BOTTLENECK — SURGICAL EDIT TARGET]"
+            bottleneck_objs.append(f"{oid} ({ok}/{tot}={100.0 * rate:.0f}%)")
+        ikd_info = thumb_ikd_slip.get(oid) or {}
+        ikd_bits = [
+            f"ik_desc{bk}={v[0]}/{v[1]} ({100.0 * v[0] / max(v[1], 1):.0f}%)"
+            for bk, v in sorted(ikd_info.items())
+        ]
+        extra = (" | " + ", ".join(ikd_bits)) if ikd_bits else ""
+        t_lines.append(f"  - {oid} {status_tag}: first_attempt_lift={ok}/{tot} ({100.0 * rate:.1f}%){extra}")
+        rim_info = thumb_rim_ikd.get(oid) or {}
+        if rim_info:
+            rim_bits = []
+            for rbk in ("rim<=-10deg", "-10<rim<+10deg", "rim>=+10deg"):
+                rst = rim_info.get(rbk)
+                if not rst or rst["tot"] <= 0:
+                    continue
+                avg_ikd = (sum(rst["ikd"]) / len(rst["ikd"])) if rst["ikd"] else None
+                ikd_s = f", avg_ik_desc={avg_ikd:.2f}cm" if avg_ikd is not None else ""
+                hi_s = (
+                    f", ik_desc>=2cm_lift={rst['hi_ok']}/{rst['hi_tot']}"
+                    if rst["hi_tot"] > 0
+                    else ""
+                )
+                rim_bits.append(
+                    f"{rbk}: lift={rst['ok']}/{rst['tot']} ({100.0 * rst['ok'] / rst['tot']:.0f}%){ikd_s}{hi_s}"
+                )
+            if rim_bits:
+                t_lines.append(f"      wrist_yaw_vs_ik_desc: " + " ; ".join(rim_bits))
+    if frozen_objs or bottleneck_objs:
+        t_lines.append(
+            f"  SURGICAL EDIT SCOPE -> FROZEN (leave verbatim): {', '.join(frozen_objs) or 'none'} | "
+            f"EDIT ONLY BOTTLENECKS: {', '.join(bottleneck_objs) or 'none'}"
+        )
+    thumb_txt = "\n".join(t_lines) + "\n" if len(t_lines) > 1 else ""
+
+    # ---- Format Four-Finger-Private Anti-False-Veto Table ----
+    cohort_lbl = f"TRUE WINNER (G+, n={n_wins})" if use_wins_only_for_ff else f"SUCCESSFUL LIFTS (N={n_tot})"
+    f_lines: list[str] = [
+        f"【Four-Finger-Private Healthy Lift Signature Prevalence in {cohort_lbl} (ANTI-FALSE-VETO GUARD, 12-channel 4F scope ONLY)】",
+        "  CRITICAL: Any contact signature occurring routinely in successful G+ lifts is HEALTHY — NEVER write a rule vetoing lift or release for it!",
+    ]
+    if frozen_objs or bottleneck_objs:
+        f_lines.append(
+            f"  SURGICAL EDIT SCOPE -> FROZEN (copy parent 4F recipe verbatim, do NOT add bullets): {', '.join(frozen_objs) or 'none'} | "
+            f"EDIT ONLY BOTTLENECKS: {', '.join(bottleneck_objs) or 'none'}"
+        )
+    for oid in sorted(ff_healthy_lifts):
+        hc = ff_healthy_lifts[oid]
+        tot = max(hc["tot"], 1)
+        f_lines.append(
+            f"  - {oid} (n={hc['tot']} healthy lifts): "
+            f"engaged_4F<=2={hc['eng_le2']}/{tot} ({100.0 * hc['eng_le2'] / tot:.0f}%), "
+            f"zero_primary(I or M ==0)={hc['zero_primary']}/{tot} ({100.0 * hc['zero_primary'] / tot:.0f}%), "
+            f"ulnar_only(R/L only)={hc['ulnar_only']}/{tot} ({100.0 * hc['ulnar_only'] / tot:.0f}%), "
+            f"ulnar_dominant={hc['ulnar_dom']}/{tot} ({100.0 * hc['ulnar_dom'] / tot:.0f}%)"
+        )
+    ff_txt = "\n".join(f_lines) + "\n" if len(f_lines) > 2 else ""
+
+    ctde_parts = [s for s in (planner_txt, thumb_txt, ff_txt) if s]
+    ctde_txt = "\n".join(ctde_parts)
+    return {
+        "planner": planner_txt,
+        "thumb": thumb_txt,
+        "four_fingers": ff_txt,
+        "ctde": ctde_txt,
+    }
+
+
 def format_joint_ctde_trajectory_view(
     rollout: SanitizedRollout,
     verdict: dict[str, Any],
@@ -1118,9 +1625,11 @@ def _role_grpo_system_prompt(role: str) -> str:
             "SCOPE (strictly macro orchestration): phase order, arm choice & obstruction avoidance, minimal round-efficient universal action sequences, "
             "spatial clearance/release height/depth criteria relative to live observable object bounding boxes, and clear forward-advancement gates.\n"
             f"\n{render_l1_contract('planner', compact=False)}\n\n"
-            "COLLISION-FREE PLACEMENT ORDER & DRIFT COMPENSATION (CRITICAL FOR MULTI-OBJECT PLACEMENT):\n"
-            "- For independent items placed into an open container/tray/workspace, ALWAYS optimize placement order for **physical collision-free arm/wrist clearance and interior stability** — NEVER lock placement order to an incidental demonstration-video order or soft layout-fidelity check if that order causes `COLLATERAL_DISTURBED` wrist-sweep knockovers or squeezes later items onto unstable sloped rims!\n"
-            "- Whenever `COLLATERAL_DISTURBED(...)` or `POST_RELEASE_TOPPLED(...)` occurs after placing a nearer/front/rim-adjacent item in front of an already-placed farther/rear item (e.g., because the approaching/retracting hand shifted by `hand_minus_held` sweeps across the rear occupant, or the rear occupant's systematic landing drift `target_vs_actual_xy_cm` crowds the front item onto a sloped rim), explicitly **place the nearer/front/rim-adjacent item FIRST with generous flat-interior clearance, then place the farther/rear item SECOND behind it** (or pick the order whose swept hand corridor stays clear) and bias targets to compensate for systematic `target_vs_actual_xy_cm` landing drift!\n"
+            "COLLISION-FREE PLACEMENT ORDER, OBSTRUCTION ATTRIBUTION & EXECUTABLE GATES (CRITICAL):\n"
+            "- Read the `Empirical Macro-Strategy & Disturbance Contrast` table FIRST! Whenever the data shows a decisive win-rate or disturbance advantage for a container-relative placement order (e.g., placing `near` items closer to the robot base FIRST, then `far` items SECOND so the palm/forearm extending into +Y never sweeps over an already-placed occupant), encode that order as an **UNCONDITIONAL DEFAULT RULE** — NEVER weaken it into vague hedging prose ('only when live geometry says otherwise') or lock to incidental demo order!\n"
+            "- Preserve completed items undisturbed (ASPIRE principle): never route later approaches, openings, or retractions over already-placed occupants, and never stage required items outside the destination container when a clear interior slot exists.\n"
+            "- **Controllable Causes vs Post-Hoc Symptoms**: Distinguish upstream controllable choices (order, container-relative slot, clearance, height, tilt readiness) from post-hoc execution outcomes. Large `final_ik_err_cm` during placement frequently indicates physical contact/obstruction with an occupant or rim (NOT free-space unreachability). NEVER write unactionable rules like 'prefer predicted final IK <= 0.6 cm' when no online IK pre-check tool exists — instead prescribe the controllable geometric choice (order, interior margin, clear corridor) that avoids obstruction!\n"
+            "- **Zero-Contradiction Thresholds**: NEVER create a dead-zone band where placement is forbidden above `T_place` while `reorient_held` is forbidden or a no-op below `T_reorient > T_place`. Always ensure `T_reorient <= T_place`, or explicitly permit placement when leveling is ineligible.\n"
             "- Never emit an ambiguous `place_object` with zero relative offset `(dx=0, dy=0)` onto an occupied container center, and never re-grasp an already upright, supported item inside the destination just for minor benign placement drift.\n\n"
             "DO NOT write low-level thumb THJ5 angles or individual 4-finger J4 spreads (those belong privately to the hand agents)."
         )
@@ -1161,7 +1670,8 @@ def _role_grpo_system_prompt(role: str) -> str:
         "4. **Eliminated Ledger Compliance**: Respect any `Eliminated Hypotheses` carried from prior epochs — do NOT re-prescribe an already-refuted parameter band unless pairing it with a clear structural change.\n"
         "5. **Step-Budget Efficiency & Anti-Abandonment**: Penalize and eliminate wasted rounds (`retract_arm` after actions that already auto-retract, `move_held` with zero displacement or before open-space `place_object`, repeated `reorient_held` when already near level, or re-grasping an object that observable 3D offset + RGB already show inside its destination). NEVER instruct the Planner to give up/abandon an unfinished required task object after 1-2 failed grasps or loop idle `retract_arm` calls while round budget remains — always keep dispatching concrete geometry-refreshed attempts on unfinished required objects.\n"
         "6. **Online-to-Offline Tactile Rescue Distillation (CRITICAL!)**: Whenever a grasp only succeeded AFTER an in-contact Touch-Check rescue (`retried=True, rescue=True` with `RESCUE_EXECUTED_THUMB(...)` or `RESCUE_EXECUTED_4F(...)`), NEVER attribute the win to the failed initial command and NEVER erase the object's section into vague non-committal prose ('no fixed force tuple is validated'). Instead, distill the consistent `RESCUE_EXECUTED_*` parameters directly into a **CONCRETE, EXECUTABLE Phase-1 INITIAL starting recipe** (not merely a post-failure fallback!) so the very first attempt avoids edge wedges and succeeds one-shot without retries.\n"
-        "7. **Decisive Actionable Playbook Style (NO Defensive Legal Filler!)**: State ONLY what is TRUE NOW — every required object MUST retain a concrete, executable numeric starting recipe grounded in winning lifts/rescues (overwrite refuted numbers cleanly instead of keeping old numbers next to caveats or deleting into vague prose). Keep epistemic notes inside `group_relative_semantic_advantage` and `resolved_occluded_hypotheses`; keep `updated_skill_markdown` crisp, positive, geometry-relative (NEVER hardcoded world coordinates from ep0), and <= 65 lines."
+        "7. **Decisive Actionable Playbook Style & Strict Anti-Bloat Budget (NO Defensive Legal Filler!)**: State ONLY what is TRUE NOW — every required object MUST retain a concrete, executable numeric starting recipe grounded in winning lifts/rescues. Keep epistemic notes inside `group_relative_semantic_advantage` and `resolved_occluded_hypotheses`; keep `updated_skill_markdown` crisp, positive, geometry-relative (NEVER hardcoded world coordinates from ep0), and **<= 55 lines** (NEVER grow the bullet count monotonically across epochs — always MERGE or REPLACE old bullets rather than appending new ones).\n"
+        "8. **Surgical Evolution — Freeze High-Mastery Phases, Edit ONLY Active Bottlenecks (CRITICAL!)**: Whenever the empirical contrast table marks an object or macro rule as `FROZEN` (high mastery >=85% over >=8 attempts), COPY its parent skill section VERBATIM — do NOT rewrite, tweak, or append extra caveats to it! Concentrate ALL parameter/rule changes strictly on `BOTTLENECK` objects/phases that still exhibit failures."
     )
 
 
@@ -1250,24 +1760,34 @@ def _ctde_joint_critic_system_prompt(task_name: str, task_instruction: str) -> s
         f"【Task】{task_name}: {task_instruction}\n\n"
         "YOUR UNIQUE OFFLINE ROLE:\n"
         "During online execution, the 3 agents are strictly decentralized (3-vs-12 private tactile channels + macro Planner). "
-        "During OFFLINE dev evolution, ONLY YOU see all 3 current skills and the complete joint trajectory simultaneously so you can solve "
-        "**cross-role and cross-step credit assignment** that blind independent role evolvers miss:\n"
-        "1. **Grasp-to-Place Causal Attribution (CRITICAL!)**: Whenever a `place_object` suffers `POST_RELEASE_TOPPLED`, large `target_vs_actual_xy_cm` drift, "
-        "or failed release, inspect BOTH its placement telemetry (`target_xy_cm`, `target_z_cm`, `place_z_cm`, `final_ik_err_cm`, `ik_max_err_cm`, container bounds) "
-        "AND its `PRECEDING_GRASP[...]` snapshot (`tilt`, `engaged_4F`, `th`, `4F` per-finger forces)! Compare Winners (G+) vs Losers (G-) quantitatively:\n"
-        "   - Did Losers lift with missing opposing fingers (e.g., `engaged_4F<=3` or a zero-force primary finger) plus moderate held tilt (`15-22 deg`) that caused roll/topple on touchdown, whereas Winners either engaged fuller opposing fingers or leveled via `reorient_held`?\n"
-        "   - Did Losers release with too-low/too-high `place_z_cm` relative to the container/support surface or elevated `final_ik_err_cm` (`>=1.2 cm`) causing compression/rebound topple, whereas Winners had clean clearance and low IK error (`<=0.6 cm`)?\n"
-        "2. **Thumb <-> Four-Finger Bilateral Coupling**: Ensure Thumb changes (depth, radial offset, rim angle, THJ5, clamp) and Four-Finger changes "
-        "(finger roles, spread, preload, per-finger forces) complement each other to achieve stable multi-finger force closure rather than fighting each other.\n"
-        "3. **Anti-Regression Locks**: Explicitly identify every object/phase with HIGH first-attempt success (`>=60%`) across the batch and LOCK those initial recipes in `preserve_locks` so no writer accidentally degrades them.\n"
-        "4. **STRICT DECENTRALIZED EXECUTION REDLINE (NON-NEGOTIABLE!)**:\n"
+        "During OFFLINE dev evolution, ONLY YOU see all 3 current skills, the full dev-pool empirical strategy contrast tables, "
+        "and the complete joint trajectories simultaneously so you can solve **cross-role and cross-step credit assignment** cleanly:\n"
+        "1. **Macro-Strategy & Disturbance Contrast FIRST (HIGHEST LEVERAGE!)**: Inspect the `Empirical Macro-Strategy & Disturbance Contrast` table "
+        "BEFORE micro-tuning individual parameters! Whenever a controllable macro policy (such as container-relative placement order `near -> far` vs `far -> near`, "
+        "hand-sweep clearance relative to measured `actual_hand - target_obj` offset, or forbidding off-container staging) shows a major win-rate or "
+        "`COLLATERAL_DISTURBED` gap, make locking that clear, unconditional rule the #1 priority in `planner_directive`!\n"
+        "2. **Grasp-to-Place Causal Attribution (Controllable Causes vs Post-Hoc Symptoms!)**: Whenever a `place_object` suffers `POST_RELEASE_TOPPLED`, "
+        "`COLLATERAL_DISTURBED`, large `target_vs_actual_xy_cm` drift, or failed release, inspect BOTH placement geometry (`target_xy_cm`, `target_z_cm`, `place_z_cm`, "
+        "container bounds, existing occupants, `actual_hand_xy_cm`) AND `PRECEDING_GRASP[...]` telemetry (`tilt`, `ik_desc_err_cm`, tactile forces). "
+        "CRITICAL DISTINCTION (ASPIRE principle): Large `final_ik_err_cm` during placement is often a post-hoc symptom of colliding with an occupant or container rim "
+        "during descent — NOT free-space unreachability. NEVER instruct Planner to condition on unobservable pre-execution predictions (e.g., 'prefer predicted final IK <= 0.6 cm') "
+        "when no online IK pre-check tool exists; instead identify the controllable upstream choice (order, relative slot, height, tilt leveling, or grasp patch) that prevented the fault!\n"
+        "3. **Zero-Contradiction Gates & Anti-False-Veto Guard (NON-NEGOTIABLE!)**:\n"
+        "   - NEVER create a dead-zone threshold band where placement is forbidden above `T_place` while `reorient_held` is only permitted (or effective) above `T_reorient > T_place`! "
+        "Check the `reorient_held` audit table: ensure `T_reorient <= T_place`, or explicitly permit placement when leveling is ineligible/no-op.\n"
+        "   - NEVER instruct Thumb or Four-Fingers to veto lift or release based on a local tactile signature (such as 2-finger or ulnar-biased R/L retention or a zero-force primary finger) "
+        "that the `Healthy Lift Signature Prevalence` table shows occurring routinely in successful `G+` lifts!\n"
+        "   - If `Contrast Mode` is `all_fail_progress_contrast`, remember `G+` contains PARTIAL-PROGRESS FAILURES (NOT true wins): NEVER lock collateral knockovers, off-container staging, "
+        "or failed grasps from those partial failures into `preserve_locks`!\n"
+        "4. **Thumb <-> Four-Finger Bilateral Coupling, Empirical Freeze Locks & Surgical Anti-Bloat**: Ensure Thumb changes (depth, radial offset, rim angle, THJ5, clamp) and Four-Finger changes "
+        "(finger roles, spread, preload, per-finger forces) complement each other. Put EVERY `FROZEN` high-mastery object/phase (>=85% success over >=8 attempts, or clean macro order) "
+        "into `preserve_locks` as DO-NOT-EDIT verbatim sections, and focus `planner_directive`, `thumb_directive`, and `four_finger_directive` STRICTLY on active `BOTTLENECK` phases so skill files stay compact (<=55 lines) instead of bloating across epochs.\n"
+        "5. **STRICT DECENTRALIZED EXECUTION REDLINE (NON-NEGOTIABLE!)**:\n"
         "   - Because the Critic is discarded at test time, EVERY rule you direct into `planner_directive`, `thumb_directive`, and `four_finger_directive` "
         "MUST be 100% executable using ONLY that agent's OWN online observations and OWN L1 control parameters!\n"
-        "   - NEVER instruct `planner_skill.md` to condition on raw finger forces (Planner sees global 3D geometry, tilts, container bounds, IK errors, drift, held/released status).\n"
+        "   - NEVER instruct `planner_skill.md` to condition on raw finger forces (Planner sees global 3D geometry, tilts, container bounds, IK/drift diagnostics, held/released status).\n"
         "   - NEVER instruct `thumb_skill.md` to read I/M/R/L forces or prescribe 4F spread/roles.\n"
-        "   - NEVER instruct `four_finger_skill.md` to read Thumb force or prescribe THJ5/depth/rim.\n"
-        "   - Instead, translate every cross-role root cause into clean, synchronized, locally-observable rules for each responsible agent "
-        "(e.g., Four-Fingers strengthens missing-finger engagement during grasp AND/OR Planner lowers its `reorient_held` tilt threshold when held tilt is moderate, or raises placement clearance/rejects high-IK-error targets)."
+        "   - NEVER instruct `four_finger_skill.md` to read Thumb force or prescribe THJ5/depth/rim."
     )
 
 
@@ -1284,6 +1804,7 @@ def _run_ctde_joint_critic(
     verdicts: dict[str, dict[str, Any]],
     vt_diag: dict[str, Any],
     ledger: dict[str, Any],
+    strategy_contrast: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Run one Centralized Joint Credit-Assignment Critic call (offline CTDE Stage A)."""
     w_blocks = [format_joint_ctde_trajectory_view(r, verdicts[r.rollout_id]) for r in winners] or [
@@ -1299,8 +1820,21 @@ def _run_ctde_joint_critic(
         if elim_items
         else ""
     )
+    strat_block = (
+        f"\n{strategy_contrast.get('ctde', '')}\n"
+        if isinstance(strategy_contrast, dict) and strategy_contrast.get("ctde")
+        else ""
+    )
+    partial_warn = (
+        "\n⚠️ WARNING: `all_fail_progress_contrast` — NONE of the contrast rollouts achieved full task success! "
+        "Treat G+ strictly as partial-progress failures; NEVER lock their collateral knockovers or off-container staging!\n"
+        if contrast_mode == "all_fail_progress_contrast"
+        else ""
+    )
     critic_user_text = (
-        f"【Contrast Mode】{contrast_mode} (group_size G={len(winners) + len(losers)}, parent_version={prev_ver})\n\n"
+        f"【Contrast Mode】{contrast_mode} (contrast_subset G={len(winners) + len(losers)}, parent_version={prev_ver})\n"
+        f"{partial_warn}\n"
+        f"{strat_block}"
         f"【Current Planner Skill ({prev_ver})】\n{parent_bundle.planner_skill}\n\n"
         f"【Current Thumb Private Skill ({prev_ver})】\n{parent_bundle.thumb_skill}\n\n"
         f"【Current Four-Finger Private Skill ({prev_ver})】\n{parent_bundle.four_finger_skill}\n\n"
@@ -1310,7 +1844,8 @@ def _run_ctde_joint_critic(
         + "\n\n".join(w_blocks)
         + "\n\n【WORSE / LOSER ROLLOUTS (G-) — FULL JOINT CTDE VIEW】\n"
         + "\n\n".join(l_blocks)
-        + "\n\nPerform centralized cross-role & cross-step credit assignment contrasting G+ vs G-, lock all high-yield initial recipes, "
+        + "\n\nPerform centralized cross-role & cross-step credit assignment contrasting G+ vs G-, prioritize any dominant "
+        "macro-strategy contrast from the empirical table, lock all high-yield initial recipes without false vetoes or dead-zone thresholds, "
         "and emit synchronized, strictly decentralized-safe directives for Planner, Thumb, and Four-Fingers."
     )
     return vlm.call_tool(
@@ -1605,6 +2140,7 @@ def evolve_role_skills_from_group(
     ledger_path: str | Path | None = None,
     allow_non_dev: bool = False,
     use_ctde_critic: bool = True,
+    max_contrast_rollouts: int = 12,
 ) -> dict[str, Any]:
     """Run ONE full Cut 2 Co-Evolution Epoch (Surrogate Verify -> Escalate -> CTDE Joint Critic -> 3-Role TF-GRPO)."""
     t0 = time.monotonic()
@@ -1637,17 +2173,37 @@ def evolve_role_skills_from_group(
         rubric_raw.get("escalation_log") or []
     ) if isinstance(rubric_raw, dict) else []
 
-    # 1. Load & Firewall-Sanitize all G rollouts
+    # 1. Load & Firewall-Sanitize all N dev rollouts (full replay pool)
+    multi_batch = len(rollout_dirs) > 1
     print(f"[skill-evolve] Step 1/4: Loading & sanitizing {len(trial_dirs)} rollout(s) (zero sub-stage oracle leak)...", flush=True)
-    rollouts = [
-        load_sanitized_rollout(
-            td,
-            rollout_id=f"R{idx + 1}_{td.parent.name}_{td.name}",
-            use_opaque_oracle=use_opaque_oracle,
-            max_keyframes=max_keyframes_per_rollout,
+    all_rollouts: list[SanitizedRollout] = []
+    for idx, td in enumerate(trial_dirs):
+        if multi_batch:
+            batch_tag = td.parent.parent.name.split("-")[-3:]
+            b_short = "-".join(batch_tag)[:24]
+            rid = f"R{idx + 1}_{b_short}_{td.parent.name}_{td.name}"
+        else:
+            rid = f"R{idx + 1}_{td.parent.name}_{td.name}"
+        all_rollouts.append(
+            load_sanitized_rollout(
+                td,
+                rollout_id=rid,
+                use_opaque_oracle=use_opaque_oracle,
+                max_keyframes=max_keyframes_per_rollout,
+            )
         )
-        for idx, td in enumerate(trial_dirs)
-    ]
+
+    # Compute task-agnostic statistical strategy & anti-false-veto summaries across the ENTIRE dev pool (0 VLM tokens!)
+    strategy_contrast = build_group_strategy_contrast_summary(all_rollouts)
+    rollouts = _select_stratified_contrast_subset(all_rollouts, max_contrast_rollouts=max_contrast_rollouts)
+    if len(rollouts) < len(all_rollouts):
+        pool_wins = sum(1 for r in all_rollouts if r.opaque_success is True)
+        sub_wins = sum(1 for r in rollouts if r.opaque_success is True)
+        print(
+            f"[skill-evolve] Replay pool N={len(all_rollouts)} (true_wins={pool_wins}) -> "
+            f"stratified contrast subset G={len(rollouts)} (true_wins={sub_wins}) for verifier & full-trace CTDE/GRPO.",
+            flush=True,
+        )
 
     # 2. Informationally Isolated Physical Surrogate Verifier (runs WITHOUT seeing opaque_success!, concurrent offline)
     print(f"[skill-evolve] Step 2/4: Running informationally isolated Physical Surrogate Verifier on {len(rollouts)} rollout(s)...", flush=True)
@@ -1672,11 +2228,7 @@ def evolve_role_skills_from_group(
             images_png=ro.keyframe_pngs,
             tool_schema=SURROGATE_VERIFIER_SCHEMA,
         )
-        chk_res = verdict.get("check_results") or []
-        hard_checks = [c for c in chk_res if str(c.get("severity", "hard")).lower() == "hard"]
-        if hard_checks and any(c.get("status") != "attested_pass" for c in hard_checks):
-            verdict["surrogate_pass"] = False
-        return verdict
+        return _enforce_hard_rubric_completeness(verdict, rubric_checks)
 
     verdicts = _run_vlm_batch(
         [(r.rollout_id, (lambda ro=r: _verify_one(ro))) for r in rollouts],
@@ -1772,7 +2324,7 @@ def evolve_role_skills_from_group(
     )
 
     ledger = load_evolution_ledger(ledger_path, fallback_bundle_dir=parent_bundle.bundle_dir)
-    vt_diag = build_role_hotspot_diagnostics(rollouts, out_dir=out_dir, top_k=5)
+    vt_diag = build_role_hotspot_diagnostics(all_rollouts, out_dir=out_dir, top_k=5)
 
     ctde_critic: dict[str, Any] | None = None
     if use_ctde_critic:
@@ -1793,6 +2345,7 @@ def evolve_role_skills_from_group(
             verdicts=verdicts,
             vt_diag=vt_diag,
             ledger=ledger,
+            strategy_contrast=strategy_contrast,
         )
         print(
             f"  [ctde-critic] locks={len(ctde_critic.get('preserve_locks') or [])} | "
@@ -1827,12 +2380,14 @@ def evolve_role_skills_from_group(
         ledger_block = _format_ledger_for_role(ledger, role_key)
         l1_code_block = extract_l1_source_excerpts_for_anomalies(rollouts, role=role_key)
         ctde_block = _format_ctde_directive_for_role(ctde_critic, role_key)
+        role_strat_block = f"\n{strategy_contrast.get(role_key, '')}\n" if strategy_contrast.get(role_key) else ""
 
         role_user_text = (
             f"【Task】{task_name}: {task_instruction}\n"
-            f"【Contrast Mode】{contrast_mode} (group_size G={len(rollouts)})\n\n"
+            f"【Contrast Mode】{contrast_mode} (contrast_subset G={len(rollouts)}, full_dev_pool N={len(all_rollouts)})\n\n"
             f"【Current Private Skill ({role_key}, {prev_ver})】\n{cur_skill_md}\n"
             f"{ctde_block}"
+            f"{role_strat_block}"
             f"{hotspot_block}"
             f"{ledger_block}"
             f"{l1_code_block}"
@@ -1927,6 +2482,7 @@ def evolve_role_skills_from_group(
         if q.get("evidence_status") in ("tactile_attested", "tactile_refuted_and_updated")
     ]
     opaque_pass_cnt = sum(1 for r in rollouts if r.opaque_success is True)
+    pool_opaque_pass_cnt = sum(1 for r in all_rollouts if r.opaque_success is True)
     surr_pass_cnt = sum(1 for r in rollouts if bool(verdicts[r.rollout_id].get("surrogate_pass")))
 
     evolution_report = {
@@ -1937,6 +2493,8 @@ def evolve_role_skills_from_group(
         "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "wall_time_s": round(time.monotonic() - t0, 2),
         "group_size": len(rollouts),
+        "replay_pool_size": len(all_rollouts),
+        "pool_opaque_successes": pool_opaque_pass_cnt if use_opaque_oracle else None,
         "dev_only_verified": dev_audit["dev_only_verified"],
         "dev_source_audit": dev_audit,
         "contrast_mode": contrast_mode,
@@ -1947,6 +2505,7 @@ def evolve_role_skills_from_group(
         "verifier_escalations": escalations_this_epoch,
         "winners": [r.rollout_id for r in winners],
         "losers": [r.rollout_id for r in losers],
+        "strategy_contrast_summary": strategy_contrast,
         "failure_hotspots": vt_diag.get("hotspots") or [],
         "diagnostic_sheets": {
             rk: (vt_diag.get(rk) or {}).get("image_paths") or []
@@ -2469,6 +3028,50 @@ def propose_population_candidates(
     return plan
 
 
+def _enforce_hard_rubric_completeness(
+    verdict: dict[str, Any],
+    rubric_checks: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Fail-closed enforcement: every canonical `hard` check in `rubric_checks` must be present and `attested_pass`."""
+    chk_res = verdict.get("check_results") or []
+    by_id: dict[str, dict[str, Any]] = {}
+    for c in chk_res:
+        if isinstance(c, dict):
+            cid = str(c.get("id") or c.get("check_id") or "").strip()
+            if cid:
+                by_id[cid] = c
+
+    canonical_hard_ids = [
+        str(rc.get("id") or rc.get("check_id") or "").strip()
+        for rc in (rubric_checks or [])
+        if isinstance(rc, dict)
+        and str(rc.get("severity", "hard")).strip().lower() == "hard"
+        and str(rc.get("id") or rc.get("check_id") or "").strip()
+    ]
+
+    missing_hard: list[str] = []
+    failed_hard: list[str] = []
+    for cid in canonical_hard_ids:
+        entry = by_id.get(cid)
+        if entry is None:
+            missing_hard.append(cid)
+        elif str(entry.get("status") or "").strip().lower() != "attested_pass":
+            failed_hard.append(cid)
+
+    for c in chk_res:
+        if isinstance(c, dict) and str(c.get("severity", "hard")).strip().lower() == "hard":
+            if str(c.get("status") or "").strip().lower() != "attested_pass":
+                cid = str(c.get("id") or c.get("check_id") or "<unnamed>").strip()
+                if cid not in failed_hard:
+                    failed_hard.append(cid)
+
+    if missing_hard:
+        verdict["missing_hard_checks"] = missing_hard
+    if missing_hard or failed_hard or (canonical_hard_ids and not chk_res):
+        verdict["surrogate_pass"] = False
+    return verdict
+
+
 def _candidate_observable_metrics(
     rollouts: list[SanitizedRollout],
     verdicts: dict[str, dict[str, Any]],
@@ -2492,7 +3095,14 @@ def _candidate_observable_metrics(
                 g_tot += 1
                 if inf.get("held_ok"):
                     g_ok += 1
-            elif act == "place_object" and not inf.get("verify_rejected") and not inf.get("grasp_lost"):
+            elif (
+                act == "place_object"
+                and inf.get("released") is True
+                and not inf.get("ik_unreachable")
+                and not inf.get("release_stuck")
+                and not inf.get("verify_rejected")
+                and not inf.get("grasp_lost")
+            ):
                 places_ok += 1
     grasp_sr = g_ok / max(1, g_tot)
     mean_places = places_ok / n
@@ -2535,6 +3145,7 @@ def select_and_evolve_population(
     consolidate_winner: bool = True,
     allow_non_dev: bool = False,
     use_ctde_critic: bool = True,
+    max_contrast_rollouts: int = 12,
 ) -> dict[str, Any]:
     """Score K population candidates via Surrogate Verifier, apply Elitist Promotion or Rollback, and update Ledger."""
     t0 = time.monotonic()
@@ -2616,11 +3227,7 @@ def select_and_evolve_population(
             images_png=ro.keyframe_pngs,
             tool_schema=SURROGATE_VERIFIER_SCHEMA,
         )
-        chk_res = verdict.get("check_results") or []
-        hard_checks = [c for c in chk_res if str(c.get("severity", "hard")).lower() == "hard"]
-        if hard_checks and any(c.get("status") != "attested_pass" for c in hard_checks):
-            verdict["surrogate_pass"] = False
-        return verdict
+        return _enforce_hard_rubric_completeness(verdict, rubric_checks)
 
     verdicts: dict[str, dict[str, Any]] = _run_vlm_batch(
         [(r.rollout_id, (lambda ro=r: _verify_cand_rollout(ro))) for r in all_rollouts],
@@ -2901,10 +3508,13 @@ def select_and_evolve_population(
         json.dumps(new_rubric_payload, indent=2, ensure_ascii=False), encoding="utf-8"
     )
 
+    consolidated_post_edit = decision == "promote_and_consolidate"
     ledger.setdefault("elite_history", []).append({
         "version": next_ver,
         "decision": decision,
         "selected_candidate": winner_cid,
+        "measured_scores_from_candidate": winner_cid,
+        "consolidated_untested_post_edit": consolidated_post_edit,
         "score_tuple": (elite_row if elite_beats_all else best_mut)["score_tuple"],
         "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     })
@@ -2922,6 +3532,8 @@ def select_and_evolve_population(
         "version": next_ver,
         "decision": decision,
         "selected_candidate": winner_cid,
+        "measured_scores_from_candidate": winner_cid,
+        "consolidated_untested_post_edit": consolidated_post_edit,
         "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "wall_time_s": round(time.monotonic() - t0, 2),
         "leaderboard": leaderboard,
@@ -2942,6 +3554,8 @@ def select_and_evolve_population(
         "parent_bundle": str(winner_bundle.bundle_dir),
         "population_decision": decision,
         "selected_candidate": winner_cid,
+        "measured_scores_from_candidate": winner_cid,
+        "consolidated_untested_post_edit": consolidated_post_edit,
         "dev_only_verified": dev_audit["dev_only_verified"],
         "dev_source_audit": dev_audit,
         "created_at": sel_report["created_at"],

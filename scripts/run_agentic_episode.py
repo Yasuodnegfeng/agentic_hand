@@ -14,8 +14,10 @@ python scripts/run_agentic_episode.py --task tennis_ball --trials 2 --dry-run
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -24,6 +26,52 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from agentic_hand.runtime import AgenticHandRuntime, TrialResult, write_summary  # noqa: E402
+
+
+def _code_revision() -> dict[str, str]:
+    """Git commit + hash of uncommitted code diffs (L1/runtime/perception/scripts) for immutable run identity."""
+    rev = {"git_commit": "unknown", "code_diff_sha256": ""}
+    try:
+        rev["git_commit"] = subprocess.run(
+            ["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True, timeout=10
+        ).stdout.strip() or "unknown"
+        diff = subprocess.run(
+            ["git", "-C", str(ROOT), "diff", "HEAD", "--", "agentic_hand", "bench2dex_server", "scripts"],
+            capture_output=True, text=True, timeout=20,
+        ).stdout
+        rev["code_diff_sha256"] = hashlib.sha256(diff.encode("utf-8")).hexdigest() if diff else ""
+    except Exception:
+        pass
+    return rev
+
+
+def _build_run_identity(run_meta: dict, cfg: dict, task: str) -> dict:
+    """Full experimental identity used to decide whether an existing trial result may be reused."""
+    integ = run_meta.get("bundle_integrity") or {}
+    ident = {
+        "task": task,
+        "perception_mode": run_meta.get("perception_mode"),
+        "tactile_mode": run_meta.get("tactile_mode"),
+        "model": run_meta.get("model"),
+        "reasoning_effort": run_meta.get("reasoning_effort"),
+        "wire_api": run_meta.get("wire_api"),
+        "base_url": run_meta.get("base_url"),
+        "skill_mode": run_meta.get("skill_mode"),
+        "role_skills_dir": run_meta.get("role_skills_dir"),
+        "bundle_content_sha256": integ.get("content_sha256"),
+        "negotiation_mode": run_meta.get("negotiation_mode"),
+        "tactile_handshake_probe": run_meta.get("tactile_handshake_probe"),
+        "non_grasp_fast_path": run_meta.get("non_grasp_fast_path"),
+        "max_agent_rounds": run_meta.get("max_agent_rounds"),
+        "eval_split": run_meta.get("eval_split"),
+        "server_scene_identity": run_meta.get("server_scene_identity"),
+        "official_success_early_stop": run_meta.get("official_success_early_stop"),
+        **(run_meta.get("code_revision") or {}),
+    }
+    ident["identity_sha256"] = hashlib.sha256(
+        json.dumps(ident, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")
+    ).hexdigest()
+    return ident
 
 
 def main() -> None:
@@ -82,11 +130,20 @@ def main() -> None:
         cfg.setdefault("negotiation", {})["non_grasp_fast_path"] = False
     if args.no_video:
         cfg.setdefault("video", {})["enabled"] = False
+    if os.environ.get("AGENTIC_NO_OFFICIAL_EARLY_STOP") == "1":
+        cfg["tasks"][args.task]["official_success_early_stop"] = False
     perception_mode = str(
         args.perception_mode
         or os.environ.get("AGENTIC_PERCEPTION_MODE")
-        or cfg.get("perception", {}).get("mode", "sim_gt")
+        or cfg.get("perception", {}).get("mode")
+        or ("sim_gt" if args.dry_run else "sam3_multiview")
     ).strip().lower()
+    if perception_mode == "sim_gt" and not args.dry_run:
+        print(
+            "[controller] WARNING: perception_mode=sim_gt feeds PRIVILEGED simulator object geometry. "
+            "Use only for explicit GT-oracle ablations; zero-GT experiments must use sam3_multiview.",
+            flush=True,
+        )
     sam3_url = str(
         args.sam3_url
         or os.environ.get("AGENTIC_SAM3_URL")
@@ -122,6 +179,18 @@ def main() -> None:
                 debug_dir=output / "sam3_debug",
             )
             print(f"[controller] perception_mode=sam3_multiview (ZERO GT) | sam3_url={sam3_url}", flush=True)
+            _task_objs = [str(o).lower() for o in (cfg.get("tasks", {}).get(args.task, {}).get("objects") or [])]
+            _has_articulated = any(
+                kw in args.task.lower() or any(kw in o for o in _task_objs)
+                for kw in ("microwave", "door", "cabinet", "drawer", "oven", "fridge")
+            )
+            if _has_articulated:
+                print(
+                    f"[perception-scope] WARNING: task `{args.task}` includes an articulated appliance, but "
+                    "`sam3_multiview` currently estimates rigid 3D poses/extents only and does NOT visually "
+                    "estimate articulated hinge `qpos`. Door-angle telemetry (`qpos`) will be unavailable under zero-GT mode.",
+                    flush=True,
+                )
         else:
             client = raw_client
         client.connect()
@@ -137,6 +206,19 @@ def main() -> None:
         runtime = AgenticHandRuntime(cfg, args.task, vlm, client, output)
         run_meta = runtime.run_meta
     run_meta["perception_mode"] = perception_mode
+    run_meta["privileged_object_geometry"] = perception_mode == "sim_gt"
+    run_meta["official_success_early_stop"] = bool(
+        (cfg.get("tasks", {}).get(args.task, {}) or {}).get("official_success_early_stop", True)
+    )
+    run_meta["code_revision"] = _code_revision()
+    scene_ident: dict = {}
+    get_ident = getattr(client, "get_scene_identity", None)
+    if callable(get_ident):
+        try:
+            scene_ident = dict(get_ident() or {})
+        except Exception:
+            scene_ident = {}
+    run_meta["server_scene_identity"] = scene_ident
     run_meta["tactile_mode"] = str(
         os.environ.get("AGENTIC_TACTILE_MODE")
         or cfg.get("sim_server", {}).get("tactile_mode", "unfiltered_net")
@@ -144,6 +226,19 @@ def main() -> None:
     eval_split = str(args.eval_split or os.environ.get("AGENTIC_EVAL_SPLIT") or "").strip().lower()
     if eval_split in ("dev", "test"):
         run_meta["eval_split"] = eval_split
+    srv_split = str(scene_ident.get("generalization_split") or "").strip().lower()
+    srv_profile = str(scene_ident.get("generalization_profile") or "").strip().lower()
+    if eval_split == "dev" and srv_split == "unseen":
+        raise SystemExit(
+            f"[eval-boundary] REFUSING dev run: sim server reports generalization_split='unseen' (profile={srv_profile}). "
+            "Dev evolution must use --generalization-split seen on the server."
+        )
+    if eval_split == "dev" and not scene_ident and not args.dry_run:
+        print(
+            "[eval-boundary] WARNING: sim server did not report its scene identity (old server?). "
+            "This dev rollout cannot be certified as `seen`-split by the server.",
+            flush=True,
+        )
     if perception_mode == "sam3_multiview":
         run_meta["sam3_url"] = sam3_url
     require_frozen = bool(args.require_frozen_bundle or os.environ.get("AGENTIC_REQUIRE_FROZEN_BUNDLE") == "1")
@@ -158,24 +253,56 @@ def main() -> None:
                 "(checksum recorded; pass --require-frozen-bundle or freeze via evolve_role_skills.py --freeze-bundle for strict lock).",
                 flush=True,
             )
-    (output / "config_snapshot.json").write_text(
-        json.dumps(run_meta, indent=2, ensure_ascii=False), encoding="utf-8"
-    )
+    run_identity = _build_run_identity(run_meta, cfg, args.task)
+    run_meta["run_identity"] = run_identity
+    output.mkdir(parents=True, exist_ok=True)
+    snap_path = output / "config_snapshot.json"
+    if snap_path.is_file():
+        try:
+            old_snap = json.loads(snap_path.read_text(encoding="utf-8"))
+        except Exception:
+            old_snap = {}
+        old_hash = ((old_snap or {}).get("run_identity") or {}).get("identity_sha256")
+        if old_hash != run_identity["identity_sha256"]:
+            stale_name = f"config_snapshot.stale-{time.strftime('%Y%m%d-%H%M%S')}.json"
+            snap_path.rename(output / stale_name)
+            print(f"[resume-guard] Previous config snapshot has a different run identity -> preserved as {stale_name}", flush=True)
+    snap_path.write_text(json.dumps(run_meta, indent=2, ensure_ascii=False), encoding="utf-8")
     results: list[TrialResult] = []
     try:
         for trial in range(args.trials):
-            existing = output / f"trial_{trial:03d}" / "result.json"
+            trial_dir = output / f"trial_{trial:03d}"
+            existing = trial_dir / "result.json"
+            ident_p = trial_dir / "run_identity.json"
             if existing.is_file():
-                raw = json.loads(existing.read_text(encoding="utf-8"))
-                raw.pop("model", None)
-                res = TrialResult(**{k: v for k, v in raw.items() if k in TrialResult.__dataclass_fields__})
-                results.append(res)
+                prev_ident: dict = {}
+                if ident_p.is_file():
+                    try:
+                        prev_ident = json.loads(ident_p.read_text(encoding="utf-8"))
+                    except Exception:
+                        prev_ident = {}
+                same = (
+                    prev_ident.get("identity_sha256") == run_identity["identity_sha256"]
+                    and int(prev_ident.get("trial_seed", -1)) == int(args.seed + trial)
+                )
+                if same:
+                    raw = json.loads(existing.read_text(encoding="utf-8"))
+                    raw.pop("model", None)
+                    res = TrialResult(**{k: v for k, v in raw.items() if k in TrialResult.__dataclass_fields__})
+                    results.append(res)
+                    print(
+                        f"[trial {trial + 1}/{args.trials}] (身份一致，复用已完成结果) success={res.success} "
+                        f"rounds={res.rounds} termination={res.termination}",
+                        flush=True,
+                    )
+                    continue
+                stale_dir = output / f"trial_{trial:03d}.stale-{time.strftime('%Y%m%d-%H%M%S')}"
+                trial_dir.rename(stale_dir)
                 print(
-                    f"[trial {trial + 1}/{args.trials}] (已存在，跳过续跑) success={res.success} "
-                    f"rounds={res.rounds} termination={res.termination}",
+                    f"[resume-guard] trial_{trial:03d} result was produced under a DIFFERENT/unknown run identity "
+                    f"(code/skills/model/perception/scene/seed) -> moved to {stale_dir.name}; re-running fresh.",
                     flush=True,
                 )
-                continue
             if is_bimanual:
                 raw_res = bi_rt.run_trial(trial, args.seed + trial)
                 raw_res.pop("model", None)
@@ -183,6 +310,11 @@ def main() -> None:
             else:
                 res = runtime.run_trial(trial, args.seed + trial)
             results.append(res)
+            if trial_dir.is_dir():
+                ident_p.write_text(
+                    json.dumps({**run_identity, "trial_seed": int(args.seed + trial)}, indent=2, ensure_ascii=False),
+                    encoding="utf-8",
+                )
             tu = res.token_usage or {}
             p_note = ""
             if hasattr(client, "stats"):

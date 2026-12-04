@@ -130,6 +130,14 @@ class HardwareRPCClient:
         """Dedicated benchmark-judge RPC strictly separated from robot sensor observations."""
         return self.call("evaluate_benchmark")
 
+    def get_scene_identity(self) -> dict[str, Any]:
+        """Server-authoritative scene identity (actual generalization profile / split / eval seed / sampled assets)."""
+        try:
+            out = self.call("get_scene_identity")
+            return dict(out) if isinstance(out, dict) else {}
+        except RuntimeError:
+            return {}
+
     def set_video_hud(self, *, round_idx: int, stage: str, palm_action: str, thumb_role: str, finger_roles: dict[str, str], note: str = "") -> dict[str, Any]:
         return self.call(
             "set_video_hud",

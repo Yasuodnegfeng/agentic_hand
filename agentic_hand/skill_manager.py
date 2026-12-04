@@ -154,24 +154,44 @@ def verify_bundle_integrity(
     expected = manifest.get("content_sha256") if isinstance(manifest.get("content_sha256"), dict) else None
     is_frozen = bool(manifest.get("frozen_for_test", False))
     mismatches: list[str] = []
+    missing_hashes: list[str] = []
+
     if expected is not None:
         for fname, exp_hash in expected.items():
             act_hash = actual.get(fname)
-            if act_hash != exp_hash:
+            if not isinstance(exp_hash, str) or not exp_hash.strip() or act_hash != exp_hash:
                 mismatches.append(f"{fname}: expected={str(exp_hash)[:12]} actual={str(act_hash)[:12]}")
+        for fname in actual:
+            if fname not in expected:
+                missing_hashes.append(fname)
+
     if mismatches:
         raise ValueError(
             f"RoleSkillBundle `{bundle.bundle_dir}` failed SHA-256 integrity check (modified after freeze!): {mismatches}"
         )
-    if require_frozen and not is_frozen:
-        raise ValueError(
-            f"RoleSkillBundle `{bundle.bundle_dir}` is NOT marked `frozen_for_test=true` in manifest.json. "
-            f"Freeze the winning dev bundle first via: python scripts/evolve_role_skills.py --freeze-bundle {bundle.bundle_dir}"
-        )
+    if require_frozen:
+        if not is_frozen:
+            raise ValueError(
+                f"RoleSkillBundle `{bundle.bundle_dir}` is NOT marked `frozen_for_test=true` in manifest.json. "
+                f"Freeze the winning dev bundle first via: python scripts/evolve_role_skills.py --freeze-bundle {bundle.bundle_dir}"
+            )
+        if not expected:
+            raise ValueError(
+                f"RoleSkillBundle `{bundle.bundle_dir}` is marked `frozen_for_test=true` but lacks a non-empty "
+                f"`content_sha256` manifest. Re-freeze via: python scripts/evolve_role_skills.py --freeze-bundle {bundle.bundle_dir}"
+            )
+        required_files = set(actual.keys()) | {"planner_skill.md", "thumb_skill.md", "four_finger_skill.md"}
+        uncovered = sorted(f for f in required_files if f not in expected or not str(expected.get(f) or "").strip())
+        if uncovered or missing_hashes:
+            raise ValueError(
+                f"RoleSkillBundle `{bundle.bundle_dir}` has incomplete `content_sha256` coverage for frozen evaluation: "
+                f"uncovered={sorted(set(uncovered) | set(missing_hashes))}"
+            )
+    checksum_verified = bool(expected) and not missing_hashes and not mismatches
     return {
         "bundle_dir": str(bundle.bundle_dir),
         "frozen_for_test": is_frozen,
-        "checksum_verified": expected is not None,
+        "checksum_verified": checksum_verified,
         "content_sha256": actual,
     }
 

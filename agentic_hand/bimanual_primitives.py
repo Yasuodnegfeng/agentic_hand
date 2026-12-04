@@ -194,6 +194,42 @@ def _finger_phalange_parts(obs: HardwareObservation, arm: str, finger: str) -> t
     return distal, middle, proximal
 
 
+# Measured flexion (deg) above which a finger/thumb joint is NOT considered open (hand blocked by an object).
+OPEN_POSTURE_MAX_FLEX_DEG = 25.0
+# Upper bound (N) on thumb middle+proximal residual that can be attributed to internal self-collision.
+THUMB_BASE_SELF_COLLISION_MAX_N = 8.0
+
+
+def _hand_measured_open(
+    obs: HardwareObservation,
+    arm: str,
+    *,
+    max_flex_deg: float = OPEN_POSTURE_MAX_FLEX_DEG,
+) -> tuple[bool, str]:
+    """Observable proof that the hand ACTUALLY opened (measured joints, not commanded targets).
+
+    Checks measured flexion of thumb THJ2/THJ1 and four-finger J3/J2. If any required joint reading is
+    missing, or any flexion stays above `max_flex_deg`, the hand cannot be certified open (fail-closed):
+    an object blocking the fingers keeps them flexed, whereas internal self-collision occurs with open joints.
+    """
+    jpos = obs.joint_pos_deg or {}
+    tj = _thumb_joints(arm)
+    names: list[str] = [tj[2], tj[3]]
+    for joints in _four_finger_joints(arm).values():
+        names.extend([joints[1], joints[2]])
+    worst_name, worst_val = "", -1e9
+    for n in names:
+        v = jpos.get(n)
+        if v is None:
+            return False, f"missing_joint_evidence({n})"
+        fv = float(v)
+        if fv > worst_val:
+            worst_name, worst_val = n, fv
+    if worst_val > float(max_flex_deg):
+        return False, f"joint_still_flexed({worst_name}={worst_val:.1f}deg)"
+    return True, ""
+
+
 def _is_thumb_self_collision_only(
     obs: HardwareObservation,
     arm: str,
@@ -201,18 +237,31 @@ def _is_thumb_self_collision_only(
     contact_clear_sum_n: float = 0.25,
     contact_clear_max_finger_n: float = 0.15,
     allow_low_distal_n: float = 0.0,
+    max_base_force_n: float = THUMB_BASE_SELF_COLLISION_MAX_N,
+    require_open_posture: bool = True,
 ) -> tuple[bool, str]:
     """Detect ShadowHand internal thumb self-collision under unfiltered_net tactile sensing.
 
     Under unfiltered net body forces, ShadowHand's thumb proximal/middle links (or thumb tip near
     the index knuckle) can register internal self-collision even while the hand is wide open and
-    all four opposing fingers are completely unloaded (0.00 N). Real bilateral grasps or 4F rim
-    snags always load at least one opposing finger (>= contact_clear_max_finger_n).
+    all four opposing fingers are completely unloaded (0.00 N).
+
+    Evidence required (fail-closed): (1) all four opposing fingers unloaded, (2) thumb distal unloaded
+    (or below `allow_low_distal_n`), (3) bounded thumb middle+proximal residual (<= `max_base_force_n`),
+    and (4) MEASURED joint posture proves the hand actually opened (an object hooked by the thumb keeps
+    the thumb/fingers flexed). Missing joint evidence never certifies self-collision.
     """
     f_now = _finger_forces(obs, arm)
     ff_vals = [float(f_now.get(f, 0.0)) for f in FOUR_FINGER_NAMES]
     if sum(ff_vals) >= contact_clear_sum_n or max(ff_vals, default=0.0) >= contact_clear_max_finger_n:
         return False, ""
+    _, th_mid, th_prox = _finger_phalange_parts(obs, arm, "thumb")
+    if (th_mid + th_prox) > float(max_base_force_n):
+        return False, ""
+    if require_open_posture:
+        is_open, _ = _hand_measured_open(obs, arm)
+        if not is_open:
+            return False, ""
     th_distal = _thumb_distal_force_n(obs, arm)
     if th_distal < contact_clear_max_finger_n:
         return True, "thumb_base_self_collision_only"
@@ -247,6 +296,9 @@ def _is_open_hand_self_collision_only(
     if is_th_sc:
         return True, th_mode
     if not allow_ulnar_pair:
+        return False, ""
+    is_open, _ = _hand_measured_open(obs, arm)
+    if not is_open:
         return False, ""
     f_now = _finger_forces(obs, arm)
     th_distal = _thumb_distal_force_n(obs, arm)
@@ -413,6 +465,7 @@ class BimanualPrimitives:
         self.last_joint_limit_hits: list[str] = []
         self.last_transport_info: dict[str, Any] = {}
         self.last_release_info: dict[str, Any] = {}
+        self.last_abort_info: dict[str, Any] = {}
 
     def _confirmed_open_release(
         self,
@@ -477,6 +530,40 @@ class BimanualPrimitives:
                     released = True
                     clear_mode = sc_mode
                     break
+
+        # Deadlock-free unilateral micro-lift escape (strictly fail-closed):
+        # If the hand is ALREADY measured open AND contact is strictly unilateral (thumb-only OR 4F-only,
+        # so bilateral pinching/holding is physically impossible), a finger/thumb side may simply be
+        # resting against the tabletop or a fallen object. Perform one gentle +3 cm vertical micro-lift
+        # with no horizontal sweep and re-verify tactile clearance; certify release ONLY if forces drop to zero.
+        if not released and max_retries >= 1 and _hand_measured_open(obs, arm):
+            th_n = float(f_now.get("thumb", 0.0))
+            ff_sum_n = sum(float(f_now.get(fn, 0.0)) for fn in FOUR_FINGER_NAMES)
+            strictly_unilateral = (th_n < contact_clear_max_finger_n) or (ff_sum_n < contact_clear_sum_n)
+            if strictly_unilateral:
+                try:
+                    gp_now = self.grasp_point_w(obs, arm)
+                    open_last = dict(schedule[-1][0])
+                    obs, _ = self.ik_move(
+                        obs,
+                        [gp_now[0], gp_now[1], gp_now[2] + 0.03],
+                        open_last,
+                        arm=arm,
+                        max_force_n=rel_f,
+                        speed="slow",
+                        max_step_m=0.012,
+                        max_dq_deg=8.0,
+                        max_iters=12,
+                    )
+                    obs = HardwareObservation.from_wire(self.client.get_observation(include_cameras=False))
+                    f_now = _finger_forces(obs, arm)
+                    f_sum = sum(f_now.values())
+                    f_max = max(f_now.values(), default=0.0)
+                    if f_sum < contact_clear_sum_n and f_max < contact_clear_max_finger_n:
+                        released = True
+                        clear_mode = "micro_lift_unilateral_clear"
+                except Exception:
+                    pass
 
         diag: dict[str, Any] = {
             "release_confirmed": released,
@@ -1418,11 +1505,16 @@ class BimanualPrimitives:
         *,
         clear_dz_m: float = 0.11,
     ) -> HardwareObservation:
-        """Gently release a probed grasp in-place, confirm contact cleared, and rise straight up without toppling."""
+        """Gently release a probed grasp in-place, confirm contact cleared, and ONLY THEN rise straight up.
+
+        Unified release state machine: if tactile release is NOT confirmed, the arm does NOT rise (rising
+        would drag/topple a still-engaged object). The hand stays open in place and
+        `self.last_abort_info["release_confirmed"] = False` is reported so callers mark the contact unresolved.
+        """
         arm = str(probe_state["arm"])
         open_f = dict(probe_state["open_f"])
         grasp_quat = probe_state["grasp_quat"]
-        obs, released_ok, _ = self._confirmed_open_release(
+        obs, released_ok, rel_diag = self._confirmed_open_release(
             obs,
             arm,
             primary_open_deg=open_f,
@@ -1430,14 +1522,21 @@ class BimanualPrimitives:
             primary_duration_s=0.35,
             max_retries=2,
         )
-        rise_f = open_f if released_ok else _flat_open_hand_deg(arm, opp_deg=0.0, spread_deg=-5.0)
+        self.last_abort_info = {
+            "release_confirmed": bool(released_ok),
+            "rose_clear": False,
+            "release_diag": dict(rel_diag),
+        }
+        if not released_ok:
+            return obs
         gp = self.grasp_point_w(obs, arm)
         top_before = float(probe_state.get("top_before", gp[2]))
         target_z = max(gp[2] + float(clear_dz_m), top_before + 0.08)
         obs, _ = self.ik_move(
-            obs, [gp[0], gp[1], target_z], rise_f, arm=arm, speed="normal",
+            obs, [gp[0], gp[1], target_z], open_f, arm=arm, speed="normal",
             target_quat=grasp_quat, max_iters=30, max_dq_deg=10.0,
         )
+        self.last_abort_info["rose_clear"] = True
         return obs
 
     def complete_probed_lift(
@@ -1544,6 +1643,8 @@ class BimanualPrimitives:
                 }
                 if not reclamp_ok:
                     obs = self.abort_probed_grasp(obs, probe_state)
+                    reclamp_meta["abort_release_diag"] = dict(self.last_release_info)
+                    reclamp_meta["abort_release_confirmed"] = bool(self.last_abort_info.get("release_confirmed", False))
                     obs = HardwareObservation.from_wire(self.client.get_observation(include_cameras=True))
                     abort_out: dict[str, Any] = {
                         "grasp_reply": reply,
@@ -1706,6 +1807,7 @@ class BimanualPrimitives:
             if verdict == "abort_before_lift":
                 obs = self.abort_probed_grasp(obs, pstate)
                 probe_meta["abort_release_diag"] = dict(self.last_release_info)
+                probe_meta["abort_release_confirmed"] = bool(self.last_abort_info.get("release_confirmed", False))
                 obs = HardwareObservation.from_wire(self.client.get_observation(include_cameras=True))
                 abort_out: dict[str, Any] = {
                     "grasp_reply": pstate["grasp_reply"],
@@ -1730,6 +1832,33 @@ class BimanualPrimitives:
             if verdict == "reposition_and_retry":
                 probe_meta["retried"] = True
                 obs = self.abort_probed_grasp(obs, pstate)
+                if not bool(self.last_abort_info.get("release_confirmed", False)):
+                    # Release NOT confirmed: never re-descend for a retry while the object may still be engaged.
+                    probe_meta["retried"] = False
+                    probe_meta["retry_skipped_release_unconfirmed"] = True
+                    probe_meta["abort_release_diag"] = dict(self.last_release_info)
+                    probe_meta["abort_release_confirmed"] = False
+                    obs = HardwareObservation.from_wire(self.client.get_observation(include_cameras=True))
+                    unconf_out: dict[str, Any] = {
+                        "grasp_reply": pstate["grasp_reply"],
+                        "forces_at_closure": pstate["probe_report"]["forces_at_probe"],
+                        "forces_after_lift": _finger_forces(obs, arm),
+                        "grasp_quat": pstate["grasp_quat"],
+                        "base_quat": pstate["base_quat"],
+                        "wrist_offset_deg": pstate["wrist_offset_deg"],
+                        "rim_angle_deg": pstate["used_rim_angle"],
+                        "full_contact": False,
+                        "engaged_opposing_fingers": 0,
+                        "z_lifted_cm": 0.0,
+                        "ik_desc_err_cm": round(float(pstate["desc_err"]) * 100.0, 2),
+                        "ik_max_err_cm": round(float(pstate.get("ik_max_err", pstate["desc_err"])) * 100.0, 2),
+                        "aborted_before_lift": True,
+                        "abort_release_confirmed": False,
+                        "probe_summary": probe_meta,
+                    }
+                    if pstate.get("clamped_params"):
+                        unconf_out["clamped_params"] = pstate["clamped_params"]
+                    return obs, unconf_out
                 new_opp = float(rev["thumb_opposition_deg"]) if rev.get("thumb_opposition_deg") is not None else opp0
                 new_clamp = float(rev["clamp_force_n"]) if rev.get("clamp_force_n") is not None else clamp0
                 new_roles = rev.get("finger_roles") if isinstance(rev.get("finger_roles"), dict) else finger_roles
@@ -1778,6 +1907,7 @@ class BimanualPrimitives:
                     obs = self.abort_probed_grasp(obs, pstate2)
                     probe_meta["aborted_after_retry"] = True
                     probe_meta["abort_release_diag"] = dict(self.last_release_info)
+                    probe_meta["abort_release_confirmed"] = bool(self.last_abort_info.get("release_confirmed", False))
                     probe_meta["rescue_success"] = False
                     obs = HardwareObservation.from_wire(self.client.get_observation(include_cameras=True))
                     retry_abort_out: dict[str, Any] = {

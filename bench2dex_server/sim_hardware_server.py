@@ -216,6 +216,16 @@ class SimHardware:
             raise ValueError(f"Unsupported --generalization-profile: {gen_profile_raw!r}")
         gen_profile = profile_map[gen_profile_raw] or ("none" if anchor_hdf5 else "")
         eval_seed = int(cfg.get("_eval_seed", 413))
+        # Server-authoritative scene identity (actual profile/split/seed), reported to controllers via RPC so that
+        # dev/test isolation is certified from the simulator itself rather than controller labels or directory names.
+        self.scene_identity: dict = {
+            "generalization_profile": gen_profile or "none",
+            "generalization_split": None,
+            "requested_split": str(cfg.get("_generalization_split") or "auto").strip().lower(),
+            "eval_seed": eval_seed,
+            "anchor_hdf5": Path(anchor_hdf5).name if anchor_hdf5 else None,
+            "tactile_mode": str(cfg.get("_tactile_mode") or ""),
+        }
         cam_gen_sample: dict | None = None
         if self.full_scene and gen_profile:
             import copy
@@ -283,6 +293,7 @@ class SimHardware:
                 active_split = req_split
             else:
                 active_split = "unseen" if gen_profile in ("inv_only", "cov_only", "inv_cov") else "seen"
+            self.scene_identity["generalization_split"] = active_split
             gen_cfg = _build_profile_gen_cfg(
                 enable_inv=gen_profile in ("inv_only", "inv_cov"),
                 enable_cov=gen_profile in ("cov_only", "inv_cov"),
@@ -396,6 +407,12 @@ class SimHardware:
             surf_id = ts_s.get("asset_id")
             th_off = ((sample_json.get("spatial") or {}).get("table_height") or {}).get("height_offset_m", 0.0)
             cl_names = [a.get("name") for a in (cl_s.get("assets") or [])]
+            self.scene_identity.update({
+                "table_height_offset_m": float(th_off),
+                "background_asset": bg_id,
+                "surface_asset": surf_id,
+                "clutter_assets": cl_names,
+            })
             print(
                 f"[sim-init] Official Bench2Dex profile={gen_profile} seed={eval_seed} "
                 f"anchor={Path(anchor_hdf5).name if anchor_hdf5 else 'none'} "
@@ -1542,6 +1559,7 @@ def main() -> None:
                 "set_finger_drive": hw.set_finger_drive,
                 "set_grasp_options": hw.set_grasp_options,
                 "export_episode_video": hw.export_episode_video,
+                "get_scene_identity": lambda: dict(getattr(hw, "scene_identity", {}) or {}),
             },
         )
         print(f"[agentic-hand sim server] task={args.task} listening on port {server.bound_port}", flush=True)

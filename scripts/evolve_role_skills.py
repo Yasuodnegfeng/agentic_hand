@@ -63,6 +63,7 @@ def main() -> None:
     parser.add_argument("--no-consolidate", action="store_true", help="In --select-population, promote winning candidate directly without extra consolidation calls")
     parser.add_argument("--model", default=None, help="Override llm.model for verification & evolution")
     parser.add_argument("--max-keyframes", type=int, default=3, help="Max RGB keyframes per rollout passed to Surrogate Verifier (default: 3)")
+    parser.add_argument("--max-contrast-rollouts", type=int, default=12, help="Stratified subset cap for VLM verifier & full-trace contrast when evolving from a multi-epoch dev replay pool (default: 12)")
     parser.add_argument("--no-opaque-oracle", action="store_true", help="Label-free mode: do not even read opaque 0/1 terminal success; rank purely by Surrogate Verifier")
     parser.add_argument("--no-ctde", action="store_true", help="Disable CTDE Centralized Joint Credit-Assignment Critic (ablation: independent role evolvers)")
     parser.add_argument("--allow-non-dev-debug", action="store_true", help="Bypass strict dev-only ep0 anti-leakage guardrail (DEBUG ONLY)")
@@ -160,6 +161,7 @@ def main() -> None:
         ledger_path=args.ledger,
         allow_non_dev=args.allow_non_dev_debug,
         use_ctde_critic=not args.no_ctde,
+        max_contrast_rollouts=args.max_contrast_rollouts,
     )
     print(json.dumps(manifest, indent=2, ensure_ascii=False))
 

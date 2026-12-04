@@ -124,7 +124,7 @@ while (( offset < END_OFFSET )); do
 
     batch_done=0
     if [[ -f "$out_dir/combined_summary.json" ]]; then
-        batch_done=$("$PY" -c 'import json,sys; s=json.load(open(sys.argv[1])); print(1 if int(s.get("completed_trials",0)) >= int(sys.argv[2]) and len(s.get("trials",[])) >= int(sys.argv[2]) else 0)' "$out_dir/combined_summary.json" "$n_gpus" 2>/dev/null || echo 0)
+        batch_done=$("$PY" -c 'import json,sys; s=json.load(open(sys.argv[1])); n=int(sys.argv[2]); print(1 if bool(s.get("batch_complete", int(s.get("completed_trials",0)) >= n)) and int(s.get("completed_trials",0)) >= n and len(s.get("trials",[])) >= n else 0)' "$out_dir/combined_summary.json" "$n_gpus" 2>/dev/null || echo 0)
     fi
 
     if [[ "$batch_done" == "1" ]]; then
@@ -173,7 +173,7 @@ while (( offset < END_OFFSET )); do
             --max-rounds 22 \
             --eval-split test \
             --output "$out_dir" \
-            "${EVAL_EXTRA[@]}"
+            "${EVAL_EXTRA[@]}" || echo "[profile-eval] WARNING: batch $bname is INCOMPLETE (run_8gpu_eval exit=$?); it will be reported as missing, not as a success rate."
     fi
 
     offset=$((offset + n_gpus))
@@ -195,6 +195,8 @@ offsets = [int(x) for x in rest[:sep]]
 dirs = [Path(x) for x in rest[sep + 1:]]
 
 all_eps = []
+missing_eps: list[int] = []
+expected_eps = list(range(int(s_ep), int(e_ep) + 1))
 for off, d in zip(offsets, dirs):
     p = d / "combined_summary.json"
     if not p.exists():
@@ -206,7 +208,8 @@ for off, d in zip(offsets, dirs):
         print(f"  [EMPTY/FAILED] {d.name}: completed_trials=0 (check {d}/gpu0.log)")
         continue
     ok = sum(1 for t in trials if t["success"])
-    print(f"  Batch {d.name}: {ok}/{len(trials)} ({100*ok/len(trials):.1f}%) | mean_rounds={s['mean_rounds']} | cost=${s['estimated_cost_usd']:.2f}")
+    st = s.get("batch_status", "COMPLETE" if int(s.get("completed_trials", 0)) >= int(s.get("requested_trials", 0)) else "INCOMPLETE_INVALID")
+    print(f"  Batch {d.name} [{st}]: {ok}/{len(trials)} completed | mean_rounds={s['mean_rounds']} | cost=${s['estimated_cost_usd']:.2f}")
     for t in trials:
         all_eps.append({
             "episode": off + int(t["gpu"]),
@@ -219,33 +222,51 @@ for off, d in zip(offsets, dirs):
             "termination": t.get("termination"),
         })
 
-if all_eps:
+if all_eps or expected_eps:
+    done_ids = {e["episode"] for e in all_eps}
+    missing_eps = [ep for ep in expected_eps if ep not in done_ids]
+    n_req = len(expected_eps)
     n = len(all_eps)
+    complete = (n_req > 0) and not missing_eps
     succ = sum(1 for e in all_eps if e["success"])
-    p_hat = succ / n
-    z = 1.96
-    denom = 1.0 + z * z / n
-    center = (p_hat + z * z / (2.0 * n)) / denom
-    half = (z / denom) * math.sqrt((p_hat * (1.0 - p_hat) + z * z / (4.0 * n)) / n)
-    ci = [round(max(0.0, center - half), 4), round(min(1.0, center + half), 4)]
-    mean_r = round(sum(e["rounds"] for e in all_eps) / n, 2)
+    def _wilson(k, m):
+        if m <= 0:
+            return [0.0, 0.0]
+        ph = k / m
+        z = 1.96
+        dn = 1.0 + z * z / m
+        c = (ph + z * z / (2.0 * m)) / dn
+        h = (z / dn) * math.sqrt((ph * (1.0 - ph) + z * z / (4.0 * m)) / m)
+        return [round(max(0.0, c - h), 4), round(min(1.0, c + h), 4)]
+    p_hat = succ / max(1, n_req)
+    ci = _wilson(succ, n_req)
+    mean_r = round(sum(e["rounds"] for e in all_eps) / max(1, n), 2)
     total_cost = round(sum(e["cost_usd"] for e in all_eps), 2)
     total_rej = sum(e["verify_rejections"] for e in all_eps)
     agg = {
         "profile": profile,
         "tag": tag,
         "episodes": f"ep{s_ep}..ep{e_ep}",
+        "requested_episodes": n_req,
         "total_trials": n,
+        "missing_episodes": missing_eps,
+        "coverage": round(n / max(1, n_req), 4),
+        "status": "COMPLETE" if complete else "INCOMPLETE_INVALID",
         "successes": succ,
-        "success_rate": round(p_hat, 4),
-        "wilson_95_ci": ci,
+        "success_rate": round(p_hat, 4) if complete else None,
+        "wilson_95_ci": ci if complete else None,
+        "success_rate_completed_only": round(succ / max(1, n), 4),
+        "success_rate_missing_as_failure": round(p_hat, 4),
         "mean_rounds": mean_r,
         "total_verify_rejections": total_rej,
         "total_cost_usd": total_cost,
         "per_episode": all_eps,
     }
-    out_p = Path(out_base) / f"official-{profile}-{n}-ep{s_ep}-{e_ep}-{tag}-summary.json"
+    out_p = Path(out_base) / f"official-{profile}-{n_req}-ep{s_ep}-{e_ep}-{tag}-summary.json"
     out_p.write_text(json.dumps(agg, indent=2, ensure_ascii=False))
-    print(f"\n>>> OFFICIAL {profile.upper()} ({n} EPISODES ep{s_ep}..ep{e_ep}, {tag}): {succ}/{n} = {100*p_hat:.1f}% | Wilson 95% CI={ci} | mean_rounds={mean_r} | verify_rej={total_rej} | total_cost=${total_cost:.2f}")
+    if complete:
+        print(f"\n>>> OFFICIAL {profile.upper()} ({n_req} EPISODES ep{s_ep}..ep{e_ep}, {tag}): {succ}/{n_req} = {100*p_hat:.1f}% | Wilson 95% CI={ci} | mean_rounds={mean_r} | verify_rej={total_rej} | total_cost=${total_cost:.2f}")
+    else:
+        print(f"\n>>> INCOMPLETE {profile.upper()} benchmark ({n}/{n_req} episodes; missing={missing_eps}) -> success_rate WITHHELD. completed-only={succ}/{n} (diagnostic only)")
     print(f"Saved: {out_p}")
 EOF

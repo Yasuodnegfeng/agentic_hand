@@ -170,16 +170,29 @@ def main() -> None:
 
     n_done = len(all_trials)
     n_succ = sum(1 for t in all_trials if t.get("success"))
+    n_req = int(args.trials)
+    workers_ok = bool(exit_codes) and all(int(v) == 0 for v in exit_codes.values())
+    batch_complete = (n_done >= n_req) and workers_ok
     lo, hi = wilson_ci(n_succ, n_done)
+    lo_req, hi_req = wilson_ci(n_succ, n_req)
     mean_rounds = sum(float(t.get("rounds", 0)) for t in all_trials) / max(1, n_done)
     combined = {
         "task": args.task,
         "gpus": gpus,
-        "requested_trials": args.trials,
+        "requested_trials": n_req,
         "completed_trials": n_done,
+        "missing_trials": max(0, n_req - n_done),
+        "coverage": round(n_done / max(1, n_req), 4),
+        "batch_status": "COMPLETE" if batch_complete else "INCOMPLETE_INVALID",
+        "batch_complete": batch_complete,
         "successes": n_succ,
-        "success_rate": round(n_succ / max(1, n_done), 4),
-        "wilson_95_ci": [round(lo, 4), round(hi, 4)],
+        # Headline success rate is ONLY defined for a complete batch (denominator = requested episodes).
+        "success_rate": round(n_succ / max(1, n_req), 4) if batch_complete else None,
+        "wilson_95_ci": [round(lo_req, 4), round(hi_req, 4)] if batch_complete else None,
+        # Diagnostic-only views for incomplete batches (never publish as the benchmark success rate):
+        "success_rate_completed_only": round(n_succ / max(1, n_done), 4),
+        "wilson_95_ci_completed_only": [round(lo, 4), round(hi, 4)],
+        "success_rate_missing_as_failure": round(n_succ / max(1, n_req), 4),
         "mean_rounds": round(mean_rounds, 2),
         "total_tokens": total_tokens,
         "estimated_cost_usd": round(total_cost, 4),
@@ -193,6 +206,13 @@ def main() -> None:
     print("\n================ 8-GPU COMBINED SUMMARY ================", flush=True)
     print(json.dumps({k: v for k, v in combined.items() if k != "trials"}, indent=2, ensure_ascii=False), flush=True)
     print(f"Saved to: {out_dir / 'combined_summary.json'}", flush=True)
+    if not batch_complete:
+        print(
+            f"\n[8gpu-eval] ERROR: INCOMPLETE batch ({n_done}/{n_req} trials, worker_exit_codes={exit_codes}). "
+            "success_rate is withheld (null); re-run the missing episode identities before reporting.",
+            flush=True,
+        )
+        sys.exit(2)
 
 
 if __name__ == "__main__":

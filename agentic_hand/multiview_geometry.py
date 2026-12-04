@@ -791,8 +791,14 @@ def estimate_orientation_from_voxels(
     ref_half_extents: list[float] | np.ndarray | None = None,
     is_rgbd: bool = False,
     u_front_xy: np.ndarray | None = None,
-) -> tuple[list[float], float, float]:
+    return_evidence: bool = False,
+) -> tuple[list[float], float, float] | tuple[list[float], float, float, dict[str, Any]]:
     """Estimate `root_quat_wxyz`, horizontal long-axis `yaw_deg` in (-90, 90], and `tilt_deg`.
+
+    With `return_evidence=True`, also returns a pose-evidence dict `{tilt_known, pose_evidence, ...}` that
+    distinguishes a MEASURED tilt from an ASSUMED-upright default (e.g., too few points, no self-observed
+    reference extents on the first frame, or a held squat body whose topple cannot be detected). Callers must
+    treat `tilt_known=False` as UNKNOWN orientation rather than a confident 0 deg upright pose.
 
     Task-agnostic rigid-body orientation estimation from a 3D surface cloud or voxel volume:
       - Flat/planar bodies (`ref_aspect_z <= 0.35`): smallest 3D PCA eigenvector (surface normal).
@@ -804,7 +810,9 @@ def estimate_orientation_from_voxels(
         collapsed vs self-observed resting extents (toppled onto a thinner face).
     """
     if voxels.shape[0] < 10:
-        return [1.0, 0.0, 0.0, 0.0], 0.0, 0.0
+        ev0 = {"tilt_known": False, "pose_evidence": "insufficient_points_assumed_upright", "num_points": int(voxels.shape[0])}
+        return ([1.0, 0.0, 0.0, 0.0], 0.0, 0.0, ev0) if return_evidence else ([1.0, 0.0, 0.0, 0.0], 0.0, 0.0)
+    evidence_mode = "assumed_upright_default"
 
     pts_u = _voxelize_points(voxels, step_m=0.004) if is_rgbd else voxels
 
@@ -853,6 +861,7 @@ def estimate_orientation_from_voxels(
         if cand_up[2] < 0.0:
             cand_up = -cand_up
         cand_tilt = math.degrees(math.acos(max(-1.0, min(1.0, float(cand_up[2])))))
+        evidence_mode = "planar_normal_measured"
         if (not is_resting_on_table) or cand_tilt >= 8.0:
             up_vec = cand_up / max(float(np.linalg.norm(cand_up)), 1e-9)
 
@@ -871,14 +880,18 @@ def estimate_orientation_from_voxels(
                 if cand_up[2] < 0.0:
                     cand_up = -cand_up
                 cand_tilt = math.degrees(math.acos(max(-1.0, min(1.0, float(cand_up[2])))))
+                evidence_mode = "principal_axis_measured"
                 if (not is_resting_on_table) or cand_tilt >= 20.0:
                     up_vec = cand_up / max(float(np.linalg.norm(cand_up)), 1e-9)
+            else:
+                evidence_mode = "toppled_axis_ambiguous_assumed_upright"
         elif is_rgbd:
             # Upright or moderately tilted (0-45 deg, including occluded held/rear objects):
             # Z-slice wall axis cancels one-sided camera L-shape skew & back-wall self-occlusion.
             ax = _estimate_slice_axis(pts_u, u_front_xy=u_front_xy)
             if ax is not None:
                 cand_tilt = math.degrees(math.acos(max(-1.0, min(1.0, float(ax[2])))))
+                evidence_mode = "slice_axis_measured"
                 if (not is_resting_on_table) or cand_tilt >= 12.0:
                     up_vec = ax
             elif eigvals3[2] >= 1.35 * max(float(eigvals3[1]), 1e-9):
@@ -886,6 +899,7 @@ def estimate_orientation_from_voxels(
                 if cand_up[2] < 0.0:
                     cand_up = -cand_up
                 cand_tilt = math.degrees(math.acos(max(-1.0, min(1.0, float(cand_up[2])))))
+                evidence_mode = "principal_axis_measured"
                 if (not is_resting_on_table) or cand_tilt >= 28.0:
                     up_vec = cand_up / max(float(np.linalg.norm(cand_up)), 1e-9)
         else:
@@ -895,6 +909,7 @@ def estimate_orientation_from_voxels(
                 if cand_up[2] < 0.0:
                     cand_up = -cand_up
                 cand_tilt = math.degrees(math.acos(max(-1.0, min(1.0, float(cand_up[2])))))
+                evidence_mode = "principal_axis_measured"
                 if (not is_resting_on_table) or cand_tilt >= 28.0:
                     up_vec = cand_up / max(float(np.linalg.norm(cand_up)), 1e-9)
 
@@ -905,6 +920,7 @@ def estimate_orientation_from_voxels(
         min_xy = float(min(wx, wy))
         stretched_any_xy = (min_xy >= 1.12 * (2.0 * ref_min_xy)) or (max_xy >= 1.12 * (2.0 * ref_max_xy))
         if stretched_any_xy:
+            evidence_mode = "squat_topple_measured"
             cand_up = eigvecs3[:, 0] if (ref_hz < ref_min_xy) else eigvecs3[:, 1]
             if cand_up[2] < 0.0:
                 cand_up = -cand_up
@@ -916,6 +932,24 @@ def estimate_orientation_from_voxels(
                 up_vec = np.array([-long_xy[1], long_xy[0], 0.0], dtype=np.float64)
 
     tilt_deg = math.degrees(math.acos(max(-1.0, min(1.0, float(up_vec[2])))))
+
+    # Pose evidence: a MEASURED axis vs an ASSUMED-upright default outside the estimator's valid assumptions.
+    measured = evidence_mode.endswith("_measured")
+    if evidence_mode == "assumed_upright_default":
+        squat_like = (not (ref_aspect_z >= 1.15 or cur_aspect_z >= 1.15)) and not (is_rgbd and ref_aspect_z <= 0.35)
+        if squat_like and is_resting_on_table and has_ref:
+            # Resting squat body with a self-observed reference and no collapse/stretch: upright is supported.
+            evidence_mode = "squat_resting_consistent_with_reference"
+            measured = True
+        elif not has_ref:
+            evidence_mode = "no_reference_extents_assumed_upright"
+        elif not is_resting_on_table:
+            evidence_mode = "held_body_topple_undetectable_assumed_upright"
+    evidence: dict[str, Any] = {
+        "tilt_known": bool(measured),
+        "pose_evidence": evidence_mode,
+        "num_points": int(pts_u.shape[0]),
+    }
 
     # 3. Build orthonormal basis with `up_vec` placed in the column matching `upright_axis`
     # Project horizontal long axis orthogonal to up_vec
@@ -945,6 +979,8 @@ def estimate_orientation_from_voxels(
         # Local Z = up_vec, Local X = ax_h, Local Y = Z x X
         R = np.column_stack([ax_h, ax_s, up_vec])
 
+    if return_evidence:
+        return _rotmat_to_quat_wxyz(R), float(yaw_deg), float(tilt_deg), evidence
     return _rotmat_to_quat_wxyz(R), float(yaw_deg), float(tilt_deg)
 
 
@@ -1694,13 +1730,14 @@ def reconstruct_object_3d_rgbd(
     u_front_xy = np.mean(ob_dirs, axis=0) if ob_dirs else None
 
     # Step 4: Task-agnostic 3D orientation (`yaw_deg`, `tilt_deg`, `root_quat_wxyz`)
-    quat_wxyz, yaw_deg, tilt_deg = estimate_orientation_from_voxels(
+    quat_wxyz, yaw_deg, tilt_deg, pose_ev = estimate_orientation_from_voxels(
         body_pts,
         upright_axis=upright_axis,
         is_resting_on_table=is_resting,
         ref_half_extents=ref_half_extents,
         is_rgbd=True,
         u_front_xy=u_front_xy,
+        return_evidence=True,
     )
 
     scores = [selected[cid].score for cid in used_cids if cid in selected]
@@ -1712,6 +1749,8 @@ def reconstruct_object_3d_rgbd(
         "root_quat_wxyz": quat_wxyz,
         "yaw_deg": round(yaw_deg, 2),
         "tilt_deg": round(tilt_deg, 2),
+        "tilt_known": bool(pose_ev.get("tilt_known", False)),
+        "pose_evidence": str(pose_ev.get("pose_evidence", "")),
         "front_z_min_m": round(front_z_min, 5),
         "back_z_max_m": round(z_hi, 5),
         "silhouette_rms_px": None,

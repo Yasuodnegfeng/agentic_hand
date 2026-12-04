@@ -19,9 +19,23 @@ from agentic_hand.bimanual_runtime import BimanualHarness  # noqa: E402
 from agentic_hand.sdk_spec import HardwareObservation  # noqa: E402
 
 
-def _make_obs(arm: str, thumb_ph: dict[str, float], ff_forces: dict[str, float] | None = None) -> HardwareObservation:
+def _open_joint_posture(arm: str, flex_deg: float = 2.0) -> dict[str, float]:
+    p = "l_" if arm == "left" else ""
+    out = {f"{p}THJ5": 5.0, f"{p}THJ4": 5.0, f"{p}THJ2": flex_deg, f"{p}THJ1": flex_deg}
+    for f in ("FF", "MF", "RF", "LF"):
+        out.update({f"{p}{f}J4": 0.0, f"{p}{f}J3": flex_deg, f"{p}{f}J2": flex_deg, f"{p}{f}J1": flex_deg})
+    return out
+
+
+def _make_obs(
+    arm: str,
+    thumb_ph: dict[str, float],
+    ff_forces: dict[str, float] | None = None,
+    joint_pos_deg: dict[str, float] | None = None,
+) -> HardwareObservation:
     ff = ff_forces or {}
     prefix = "l_" if arm == "left" else ""
+    jpos = _open_joint_posture(arm) if joint_pos_deg is None else dict(joint_pos_deg)
     fmap = {
         "thumb": {f"{prefix}th{k}": float(v) for k, v in thumb_ph.items()},
         "index": {f"{prefix}ffdistal": float(ff.get("index", 0.0))},
@@ -39,7 +53,7 @@ def _make_obs(arm: str, thumb_ph: dict[str, float], ff_forces: dict[str, float] 
     return HardwareObservation.from_wire({
         "sim_time_s": 1.0,
         "step_index": 10,
-        "joint_pos_deg": {},
+        "joint_pos_deg": jpos,
         "joint_limits_deg": {},
         "last_commanded_deg": {},
         "phalange_forces_n": fmap if arm == "right" else zero_other,
@@ -202,7 +216,7 @@ def test_9_gpu6_r9_ulnar_ring_mid_little_tip_self_collision_clears() -> None:
     obs = HardwareObservation.from_wire({
         "sim_time_s": 1.0,
         "step_index": 10,
-        "joint_pos_deg": {"RFJ3": 0.5, "LFJ3": 0.5},
+        "joint_pos_deg": {**_open_joint_posture("right"), "RFJ3": 0.5, "LFJ3": 0.5},
         "joint_limits_deg": {},
         "last_commanded_deg": {},
         "phalange_forces_n": fmap,
@@ -301,6 +315,139 @@ def test_11_sync_held_state_physical_separation_guard() -> None:
     print("PASS test_11_sync_held_state_physical_separation_guard")
 
 
+def test_12_reviewer_counterexample_flexed_joints_not_certified() -> None:
+    # Auditor counterexample: thumb proximal 5.44 N, 4F = 0 N, but measured joints STAY FLEXED after open command.
+    for arm in ("left", "right"):
+        flexed = _open_joint_posture(arm, flex_deg=48.0)
+        obs = _make_obs(arm, {"distal": 0.0, "middle": 0.0, "proximal": 5.44}, joint_pos_deg=flexed)
+        is_sc, _ = _is_thumb_self_collision_only(obs, arm)
+        assert not is_sc, "Flexed (blocked) hand must NOT be certified as self-collision"
+        assert BimanualHarness._has_active_object_contact(obs, arm, min_sum_n=0.25)
+        bp = BimanualPrimitives(_FakeClient([obs, obs, obs]), {})
+        _, rel, diag = bp._confirmed_open_release(obs, arm, primary_open_deg=_flat_open_hand_deg(arm), max_retries=2)
+        assert rel is False, f"Release must stay UNCONFIRMED without open-posture evidence: {diag}"
+    print("PASS test_12_reviewer_counterexample_flexed_joints_not_certified")
+
+
+def test_13_missing_joint_evidence_fails_closed() -> None:
+    obs = _make_obs("right", {"distal": 0.0, "middle": 0.0, "proximal": 3.0}, joint_pos_deg={})
+    is_sc, _ = _is_thumb_self_collision_only(obs, "right")
+    assert not is_sc, "Missing measured joints must never certify self-collision"
+    print("PASS test_13_missing_joint_evidence_fails_closed")
+
+
+def test_14_unbounded_thumb_base_force_not_certified() -> None:
+    obs = _make_obs("right", {"distal": 0.0, "middle": 4.0, "proximal": 6.0})
+    is_sc, _ = _is_thumb_self_collision_only(obs, "right")
+    assert not is_sc, "Thumb base residual above the self-collision bound must stay external contact"
+    print("PASS test_14_unbounded_thumb_base_force_not_certified")
+
+
+def test_15_abort_does_not_rise_when_release_unconfirmed() -> None:
+    obs = _make_obs("right", {"distal": 5.5, "middle": 0.0, "proximal": 0.0}, {"index": 5.5})
+    bp = BimanualPrimitives(_FakeClient([obs, obs, obs, obs]), {})
+    rises: list[list[float]] = []
+    bp.ik_move = lambda o, tgt, *a, **k: (rises.append(list(tgt)) or (o, 0.0))  # type: ignore[assignment]
+    pstate = {"arm": "right", "open_f": _flat_open_hand_deg("right"), "grasp_quat": None, "top_before": 1.0}
+    bp.abort_probed_grasp(obs, pstate)
+    assert rises == [], f"Abort must NOT lift while release is unconfirmed, got IK targets {rises}"
+    assert bp.last_abort_info["release_confirmed"] is False and bp.last_abort_info["rose_clear"] is False
+    obs_clear = _make_obs("right", {"distal": 0.0, "middle": 0.0, "proximal": 0.0})
+    bp2 = BimanualPrimitives(_FakeClient([obs_clear]), {})
+    rises2: list[list[float]] = []
+    bp2.ik_move = lambda o, tgt, *a, **k: (rises2.append(list(tgt)) or (o, 0.0))  # type: ignore[assignment]
+    bp2.abort_probed_grasp(obs_clear, pstate)
+    assert len(rises2) == 1 and bp2.last_abort_info["rose_clear"] is True
+    print("PASS test_15_abort_does_not_rise_when_release_unconfirmed")
+
+
+class _HarnessClient(_FakeClient):
+    def set_video_hud(self, **kwargs):
+        return None
+
+
+def _stub_harness(obs: HardwareObservation, *, release_ok: bool) -> tuple[BimanualHarness, list[str]]:
+    h = BimanualHarness.__new__(BimanualHarness)
+    h._reset_arm_state()
+    h.client = _HarnessClient([obs])
+    h.bp = BimanualPrimitives(h.client, {})
+    retracted: list[str] = []
+    h.bp._confirmed_open_release = lambda o, a, **k: (o, release_ok, {"release_confirmed": release_ok})  # type: ignore[assignment]
+    h.bp.retract_arm = lambda o, a, **k: (retracted.append(a) or o)  # type: ignore[assignment]
+    h._sync_wrist_offset = lambda o, a: None
+    return h, retracted
+
+
+def test_16_retract_blocked_and_held_kept_when_release_unconfirmed() -> None:
+    obs = _make_obs("right", {"distal": 3.0, "middle": 0.0, "proximal": 0.0}, {"index": 2.5, "little": 2.0})
+    h, retracted = _stub_harness(obs, release_ok=False)
+    h._held_obj["right"] = "obj_can"
+    _, info = h._execute_action(obs, {"action": "retract_arm", "arm": "right"}, 1, 0.0, 0.25, {}, {}, {})
+    assert retracted == [], "Must NOT sweep the arm away while release is unconfirmed"
+    assert h._held_obj["right"] == "obj_can", "Held tracker must NOT be cleared without confirmed release"
+    assert h._unresolved_contact["right"] == "obj_can" and info.get("contact_unresolved") is True
+    ok, errs = h._verify_plan_safety(obs, {"action": "grasp_object", "arm": "right", "object_id": "obj_can"})
+    assert not ok and any("UNCONFIRMED" in e for e in errs), errs
+    print("PASS test_16_retract_blocked_and_held_kept_when_release_unconfirmed")
+
+
+def test_17_retract_keeps_held_if_contact_persists_near_object() -> None:
+    # Release "confirmed" by the opener, but after retract the object is still in the hand (dragged along).
+    obs = HardwareObservation.from_wire({
+        "sim_time_s": 1.0, "step_index": 10, "joint_pos_deg": _open_joint_posture("right", 40.0),
+        "joint_limits_deg": {}, "last_commanded_deg": {},
+        "phalange_forces_n": {"thumb": {"thdistal": 3.0}, "index": {"ffdistal": 2.0}, "middle": {"mfdistal": 0.0},
+                              "ring": {"rfdistal": 0.0}, "little": {"lfdistal": 1.5}},
+        "left_phalange_forces_n": {}, "palm_pose_w": [0.0, 0.18, 0.81, 1.0, 0.0, 0.0, 0.0],
+        "scene_objects_w": {"obj_can": {"center_w": [0.0, 0.18, 0.81], "half_extents_w": [0.04, 0.04, 0.05]}},
+        "cameras": {}, "extra": {},
+    })
+    h, retracted = _stub_harness(obs, release_ok=True)
+    h._held_obj["right"] = "obj_can"
+    _, info = h._execute_action(obs, {"action": "retract_arm", "arm": "right"}, 1, 0.0, 0.25, {}, {}, {})
+    assert retracted == ["right"]
+    assert h._held_obj["right"] == "obj_can" and info.get("contact_still_active") is True, info
+    print("PASS test_17_retract_keeps_held_if_contact_persists_near_object")
+
+
+def test_18_unilateral_open_hand_micro_lift_clears_deadlock() -> None:
+    """gpu2 R12 / gpu1 R17 pattern: hand is measured open with strictly unilateral resting force;
+    a +3cm vertical micro-lift clears the resting contact and physically certifies release."""
+    obs_stuck = _make_obs("right", {"distal": 0.0, "middle": 13.9, "proximal": 0.0}, {})
+    obs_clear = _make_obs("right", {"distal": 0.0, "middle": 0.0, "proximal": 0.0}, {})
+    client = _FakeClient([obs_stuck, obs_stuck, obs_stuck, obs_clear])
+    bp = BimanualPrimitives(client, {})
+    ik_targets: list[list[float]] = []
+
+    def _fake_ik(obs, target_w, fingers_deg, **kwargs):
+        ik_targets.append(list(target_w))
+        return obs_clear, 0.0
+
+    bp.ik_move = _fake_ik  # type: ignore[assignment]
+    _, released, diag = bp._confirmed_open_release(
+        obs_stuck, "right", primary_open_deg=_flat_open_hand_deg("right", opp_deg=15.0), max_retries=2
+    )
+    assert released is True, diag
+    assert diag.get("release_clear_mode") == "micro_lift_unilateral_clear", diag
+    assert len(ik_targets) == 1 and abs(ik_targets[0][2] - (bp.grasp_point_w(obs_stuck, "right")[2] + 0.03)) < 1e-4
+    print("PASS test_18_unilateral_open_hand_micro_lift_clears_deadlock")
+
+
+def test_19_bilateral_contact_never_triggers_micro_lift() -> None:
+    """Bilateral contact (thumb + 4F both engaged) must NEVER trigger micro-lift even if joints are open."""
+    obs_bilat = _make_obs("right", {"distal": 0.0, "middle": 3.0, "proximal": 0.0}, {"index": 2.0})
+    client = _FakeClient([obs_bilat, obs_bilat, obs_bilat])
+    bp = BimanualPrimitives(client, {})
+    ik_called = []
+    bp.ik_move = lambda *a, **k: (ik_called.append(True) or (obs_bilat, 0.0))  # type: ignore[assignment]
+    _, released, diag = bp._confirmed_open_release(
+        obs_bilat, "right", primary_open_deg=_flat_open_hand_deg("right", opp_deg=15.0), max_retries=2
+    )
+    assert released is False, diag
+    assert not ik_called, "Bilateral contact must NEVER trigger micro-lift"
+    print("PASS test_19_bilateral_contact_never_triggers_micro_lift")
+
+
 if __name__ == "__main__":
     test_1_flat_open_posture_bounds()
     test_2_gpu0_gpu1_gpu2_thumb_proximal_and_middle_self_collision()
@@ -313,4 +460,12 @@ if __name__ == "__main__":
     test_9_gpu6_r9_ulnar_ring_mid_little_tip_self_collision_clears()
     test_10_genuine_ulnar_hold_with_thumb_or_ring_tip_still_blocked()
     test_11_sync_held_state_physical_separation_guard()
-    print("\nALL 11/11 UNFILTERED_NET RELEASE TESTS PASSED!")
+    test_12_reviewer_counterexample_flexed_joints_not_certified()
+    test_13_missing_joint_evidence_fails_closed()
+    test_14_unbounded_thumb_base_force_not_certified()
+    test_15_abort_does_not_rise_when_release_unconfirmed()
+    test_16_retract_blocked_and_held_kept_when_release_unconfirmed()
+    test_17_retract_keeps_held_if_contact_persists_near_object()
+    test_18_unilateral_open_hand_micro_lift_clears_deadlock()
+    test_19_bilateral_contact_never_triggers_micro_lift()
+    print("\nALL 19/19 UNFILTERED_NET RELEASE TESTS PASSED!")

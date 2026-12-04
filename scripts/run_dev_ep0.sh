@@ -15,6 +15,10 @@ GPU_OFFSET="${AGENTIC_GPU_OFFSET:-0}"
 PERCEPTION_MODE="${AGENTIC_PERCEPTION_MODE:-sam3_multiview}"
 TACTILE_MODE="${AGENTIC_TACTILE_MODE:-unfiltered_net}"
 GEN_SPLIT="${AGENTIC_GENERALIZATION_SPLIT:-seen}"
+if [[ "$GEN_SPLIT" != "seen" ]]; then
+    echo "ERROR: dev evolution rollouts must use the server-side seen split (got AGENTIC_GENERALIZATION_SPLIT=$GEN_SPLIT). unseen is reserved for held-out test." >&2
+    exit 1
+fi
 DEV_SEED_OFFSET="${AGENTIC_DEV_SEED_OFFSET:-0}"
 SAM3_GPU="${AGENTIC_SAM3_GPU:-7}"
 DEFAULT_MAX_GPUS=7
@@ -65,6 +69,7 @@ kill_my_ports() {
     done
 }
 
+trap kill_my_ports EXIT
 kill_my_ports
 sleep 2
 

@@ -1,10 +1,10 @@
 {
   "llm": {
-    "provider": "OpenAI-Compatible",
-    "wire_api": "chat",
+    "provider": "OpenrouterICU",
+    "wire_api": "responses",
     "model": "gpt-6.1-sol",
     "api_key": "",
-    "base_url": "https://api.openai.com/v1",
+    "base_url": "https://tokenadvent.com/v1",
     "base_url_env": "OPENAI_BASE_URL",
     "api_key_env": "OPENAI_API_KEY",
     "reasoning_effort": "medium",
@@ -29,10 +29,7 @@
     "external_camera_id": "cam_stereo_left",
     "fallback_external_camera_id": "cam_chest",
     "crop_half_size_px": 150,
-    "panel_size_px": [
-      480,
-      480
-    ],
+    "panel_size_px": [480, 480],
     "contact_highlight_threshold_n": 0.02
   },
   "verify": {
@@ -42,18 +39,9 @@
     "min_contacts_for_lift": 2,
     "max_verify_retries": 2,
     "workspace_bounds_m": {
-      "x": [
-        -0.95,
-        0.95
-      ],
-      "y": [
-        -0.55,
-        0.55
-      ],
-      "z": [
-        0.755,
-        1.35
-      ]
+      "x": [-0.95, 0.95],
+      "y": [-0.55, 0.55],
+      "z": [0.755, 1.35]
     }
   },
   "harness": {
@@ -70,28 +58,8 @@
   },
   "hand": {
     "_note": "palm_grasp_offset_m = palmar grasp cage center in the ShadowHand palm-link frame (+z is along palm from wrist toward fingers, -y is palmar normal). palm_orientation_matrix = desired palm-link rotation in world (columns = palm x/y/z axes: palm facing down, fingers pointing +y).",
-    "palm_grasp_offset_m": [
-      0.015,
-      -0.04,
-      0.105
-    ],
-    "palm_orientation_matrix": [
-      [
-        -1.0,
-        0.0,
-        0.0
-      ],
-      [
-        0.0,
-        0.0,
-        1.0
-      ],
-      [
-        0.0,
-        1.0,
-        0.0
-      ]
-    ]
+    "palm_grasp_offset_m": [0.015, -0.04, 0.105],
+    "palm_orientation_matrix": [[-1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]]
   },
   "sim_server": {
     "physics_dt_s": 0.01,
@@ -138,10 +106,7 @@
     "tennis_ball": {
       "scene_yaml": "scenes/27_ball_box_loading.yaml",
       "object_id": "obj_056_tennis_ball_3",
-      "object_position_m": [
-        0.55,
-        0.11
-      ],
+      "object_position_m": [0.55, 0.11],
       "instruction": "Use the right dexterous hand to stably grasp the tennis ball on the table, lift it at least 10 cm above the tabletop, and hold it steadily for 5 seconds without dropping.",
       "position_jitter_cm": 1.0,
       "max_agent_rounds": 20
@@ -149,10 +114,7 @@
     "microwave_bowl": {
       "scene_yaml": "scenes/44_microwave_bowl_loading.yaml",
       "object_id": "obj_024_bowl_3",
-      "object_position_m": [
-        0.5,
-        0.3
-      ],
+      "object_position_m": [0.50, 0.30],
       "instruction": "Use the right dexterous hand to grasp the rim of the open bowl on the table without flipping it, lift it at least 10 cm above the tabletop, and hold it steadily for 5 seconds.",
       "position_jitter_cm": 0.5,
       "max_agent_rounds": 10

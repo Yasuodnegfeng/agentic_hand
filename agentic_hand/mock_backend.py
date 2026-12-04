@@ -96,6 +96,9 @@ class MockHardwareClient:
     def evaluate_benchmark(self) -> dict[str, Any]:
         return {}
 
+    def get_scene_identity(self) -> dict[str, Any]:
+        return {"generalization_profile": "mock", "generalization_split": "seen", "eval_seed": 0, "mock": True}
+
     _MOCK_PALM_ROT = [[-1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]]
     _MOCK_PALM_QUAT = rotmat_to_quat(_MOCK_PALM_ROT)
 
