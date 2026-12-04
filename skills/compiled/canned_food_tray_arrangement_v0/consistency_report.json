@@ -1,0 +1,34 @@
+{
+  "overall_compatible": false,
+  "summary": "Phases 01 and 03 are geometrically compatible as conditional contact hypotheses; phase 02 requires excluding shoulder-only opposition, and phase 04 requires reconciling cylindrical versus noncircular geometry. Compatibility is not proof of force closure: occluded contact patches, friction, contact normals, and load capacity remain unverified. All supplied joint angles, preload increments, and force targets are transfer priors, not demonstrated measurements or independently validated balanced clamps. No phase calls for a door push or flat-hand load-bearing action; all require supported placement followed by unloading and collision-free opening. No thin-rim grasp is supported; phase 01's modest positive spread is acceptable only on confirmed exterior body patches with the stated narrowing safeguards.",
+  "phase_audits": [
+    {
+      "phase_id": "01_place_master_chef_can",
+      "compatible": true,
+      "conflict_description": "",
+      "thumb_addendum": "",
+      "four_finger_addendum": ""
+    },
+    {
+      "phase_id": "02_place_msg_bottle",
+      "compatible": false,
+      "conflict_description": "The thumb requires a body-wall patch below the shoulder, but the finger anchor permits shoulder contact. Shoulder-only loading could introduce axial force or cap-edge wedging rather than a stable opposing body clamp. Occlusion prevents resolving the actual contact heights and normals visually.",
+      "thumb_addendum": "Treat the hidden body-wall anchor as unverified. Before lifting, use private pad-pressure and slip evidence to confirm a broad below-shoulder patch and stable opposition without axial migration or yaw; do not compensate for unstable contact by increasing clamp. If opposition cannot be established, unload and reacquire. Release only after independently confirmed base support and stable pose.",
+      "four_finger_addendum": "Constrain primary I/M contact to the exterior body below the shoulder, at a height producing opposing inward normals across the bottle body; do not accept shoulder-only or cap-edge loading. Use private phalange-pressure and slip evidence to reject concentrated edge pressure or axial migration; retain narrow spread and conditional R support with L unloaded. Hidden contacts are hypotheses, not confirmed pads. Verify base support before unloading, then open only through clear space behind the neighboring can."
+    },
+    {
+      "phase_id": "03_place_milk_box",
+      "compatible": true,
+      "conflict_description": "",
+      "thumb_addendum": "",
+      "four_finger_addendum": ""
+    },
+    {
+      "phase_id": "04_place_potted_meat_can",
+      "compatible": false,
+      "conflict_description": "The thumb assumes a cylindrical wall and cylindrical-axis alignment, whereas the finger anchor describes a compact noncircular can with a flat or gently rounded face. These geometry assumptions do not reliably identify opposing patches and could produce corner pinching or torsion. Occlusion leaves the true geometry and contact patches unresolved.",
+      "thumb_addendum": "Replace the mandatory cylindrical-wall assumption with a tactile-confirmed exterior face below the sealed rim, flat or gently rounded as actually encountered. Choose a patch whose inward normal opposes the grasp across the solid can body, away from narrow corners; align wrist and yaw to observed geometry rather than an assumed cylinder. Use private pad-pressure distribution and slip/torsion evidence to reject edge-only purchase before lifting. Maintain support until verified tray touchdown, then unload and retract without sweeping the carton.",
+      "four_finger_addendum": "Keep the noncircular-face interpretation provisional until private I/M pressure and slip evidence establishes stable sidewall contact across the solid body. Use narrow spread and only confirmed R anchoring; do not force a cylindrical wrap, corner purchase, or hidden L contact. If opposing normals or shape remain uncertain, unload and reacquire rather than apply the preset preload. At placement distinguish base support from carton/rim obstruction, then verify unloading and clear-space opening before withdrawal."
+    }
+  ]
+}
